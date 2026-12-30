@@ -6,3 +6,5 @@ dist/
 *.log
 public/vendor/
 .local/
+wrangler.site.jsonc
+.deployed

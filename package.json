@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && tsc --noEmit -p worker && vite build",
-    "deploy": "npm test && npm run build && wrangler d1 migrations apply wall-db --remote && wrangler deploy",
+    "deploy": "npm test && npm run build && node scripts/deploy.mjs",
     "start": "node desktop/server.mjs",
     "test": "vitest run"
   },

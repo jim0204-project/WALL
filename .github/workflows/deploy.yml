@@ -1,0 +1,73 @@
+# 自動部署到 Cloudflare。
+# 本倉庫：推送到 main 就部署。別人的分支倉庫（fork）：每天檢查一次，有新版才部署到他自己的帳號。
+# 只需要一個 Secret：CLOUDFLARE_API_TOKEN。設定方式見 docs/自己架設.md
+name: 部署
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '37 18 * * *' # 台灣時間 02:37
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: deploy
+jobs:
+  deploy:
+    if: github.event_name != 'schedule' || github.repository != 'jim0204-project/WALL'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - id: token
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ]; then echo "ok=1" >> "$GITHUB_OUTPUT"; else echo "::notice::還沒設定 CLOUDFLARE_API_TOKEN，這次不部署。"; fi
+      # 程式一律取自原作者的 main，分支倉庫不需要自己同步
+      - if: steps.token.outputs.ok
+        uses: actions/checkout@v7
+        with:
+          repository: jim0204-project/WALL
+          ref: main
+          persist-credentials: false
+      - id: version
+        if: steps.token.outputs.ok
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - id: live
+        if: steps.token.outputs.ok
+        uses: actions/cache/restore@v6
+        with:
+          path: .deployed
+          key: deployed-${{ steps.version.outputs.sha }}
+      - id: go
+        if: steps.token.outputs.ok && (github.event_name != 'schedule' || steps.live.outputs.cache-hit != 'true')
+        run: echo "ok=1" >> "$GITHUB_OUTPUT"
+      - if: steps.go.outputs.ok
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - if: steps.go.outputs.ok
+        run: npm ci && npm test && npm run build
+      # 權杖只給這一步；公開的紀錄裡不留網址與帳號
+      - if: steps.go.outputs.ok
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          node scripts/deploy.mjs 2>&1 | sed -uE 's#https?://[^ ]*workers\.dev[^ ]*#（你的網址，請到 Cloudflare 查看）#g; s#[^ ]+@[^ ]+\.[^ ]+#***#g; s#[0-9a-f]{32}#***#g'
+          date > .deployed
+      - if: steps.go.outputs.ok && steps.live.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .deployed
+          key: deployed-${{ steps.version.outputs.sha }}
+  # GitHub 會停用 60 天沒有動靜的倉庫排程；分支倉庫每次執行都重新啟用自己
+  awake:
+    if: github.event_name == 'schedule' && github.repository != 'jim0204-project/WALL'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/enable"
