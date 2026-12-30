@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { filesOf, isDue } from './backup.mjs';
+import { places } from './places.mjs';
 import { adopt, listFiles, readOne, saveTo } from './files.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -61,16 +62,13 @@ async function tick() {
 
 const run = promisify(execFile), opt = { cwd: root, windowsHide: true };
 const npm = a => run('cmd.exe', ['/c', 'npm', ...a], opt);
+const UPSTREAM = process.env.WALL_UPSTREAM || 'https://github.com/jim0204-project/WALL.git';
+const canUpdate = !process.env.WALL_NO_UPDATE && existsSync(path.join(root, '.git'));
+/** 使用者在 App 裡按「更新」才會執行 */
+let updating = null;
 async function update() {
-  try {
-    const head = async () => (await run('git', ['rev-parse', 'HEAD'], opt)).stdout.trim();
-    const before = await head();
-    await run('git', ['pull', '--ff-only'], opt);
-    if (before === await head() && existsSync(path.join(dist, 'index.html'))) return;
-    await npm(['ci']);
-    await npm(['run', 'build']);
-    console.log('已更新到最新版本。');
-  } catch (e) { console.log(`檢查更新失敗，沿用現在的版本（${String(e.message).split('\n')[0]}）`); }
+  try { await run('git', ['pull', '--ff-only', UPSTREAM, 'main'], opt); } catch (e) { throw new Error(`下載新版失敗，沿用現在的版本（${String(e.stderr || e.message).trim().split('\n').pop()}）`); }
+  try { await npm(['ci']); await npm(['run', 'build']); } catch { throw new Error('新版安裝沒有完成，請再按一次更新。'); }
 }
 
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript', css: 'text/css', json: 'application/json', png: 'image/png', wasm: 'application/wasm', webmanifest: 'application/manifest+json' };
@@ -80,7 +78,7 @@ const body = async (req, max = 1_100_000) => {
   return Buffer.concat(parts);
 };
 const json = (res, status, v) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(v)); };
-const status = () => ({ folder: cfg.folder, linked: !!(cfg.folder && cfg.code), cloud: !!cfg.cloud, url: cfg.cloud, last: cfg.last, saveFolder: cfg.saveFolder });
+const status = () => ({ folder: cfg.folder, linked: !!(cfg.folder && cfg.code), cloud: !!cfg.cloud, url: cfg.cloud, last: cfg.last, saveFolder: cfg.saveFolder, canUpdate });
 const usable = async v => {
   const dir = String(v ?? '').trim().replace(/^"|"$/g, '');
   if (!path.isAbsolute(dir)) throw new Error('請輸入完整路徑，例如 D:\\平面圖。');
@@ -96,9 +94,19 @@ http.createServer(async (req, res) => {
     const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     if (p.startsWith('/local/')) {
       if (p === '/local/status' && req.method === 'GET') return json(res, 200, status());
+      if (p === '/local/places' && req.method === 'GET') return json(res, 200, { places: await places() });
       if (p === '/local/files' && req.method === 'GET') return json(res, 200, { files: cfg.saveFolder ? await listFiles(cfg.saveFolder).catch(() => []) : [] });
       if (req.method !== 'POST' || req.headers['x-wall'] !== '1') return json(res, 403, { error: '不允許' });
       const b = JSON.parse((await body(req, 12_000_000)).toString() || '{}');
+      if (p === '/local/update') {
+        if (!canUpdate) return json(res, 400, { error: '這份電腦版不能自動更新。' });
+        try { await (updating ??= update().finally(() => { updating = null; })); } catch (e) { return json(res, 500, { error: e.message }); }
+        // 由 start.cmd 啟動時，結束後會自動用新版重新開啟
+        const restart = process.env.WALL_LOOP === '1';
+        json(res, 200, { restart });
+        if (restart) setTimeout(() => process.exit(75), 500);
+        return;
+      }
       if (p === '/local/folder') {
         let dir;
         if (!/^[a-z2-7]{26}$/.test(b.code ?? '')) return json(res, 400, { error: '還沒有連上雲端，請先完成同步。' });
@@ -149,6 +157,5 @@ http.createServer(async (req, res) => {
   process.exit(1);
 }).listen(PORT, '127.0.0.1', () => console.log(`W.A.L.L. 電腦版：http://localhost:${PORT}`));
 
-if (!process.env.WALL_NO_UPDATE) { update(); setInterval(update, 6 * 3600e3); }
 tick();
 setInterval(tick, 60e3);

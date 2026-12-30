@@ -9,6 +9,8 @@ import { importError, importFile } from './importer';
 import { placeUnder } from './files';
 import { startSync } from './sync';
 import { startMirror } from './folder';
+import { startUpdates } from './update';
+import { UpdateNotice } from './UpdateNotice';
 import { codeFrom } from './core/link';
 import { JoinPage } from './JoinPage';
 import type { Built } from './model';
@@ -135,6 +137,7 @@ function App() {
       </div>
       {page === 'projects' && <ProjectsPage onClose={() => setPage(null)} onImport={onImport} />}
       {page === 'settings' && <SettingsPage onClose={() => setPage(null)} />}
+      {!page && !model && !join && <UpdateNotice />}
       {join && <JoinPage />}
       {page === '3d' && <Suspense fallback={<div className="viewer"><p className="readout">正在產生 3D 模型</p></div>}>
         {planModel && <Viewer3D build={getPlan} name={project.name} north={project.plan.north ?? 0} onNorth={n => { const p = getState().project.plan; if ((p.north ?? 0) !== n) commit({ ...p, north: n }); }} onClose={() => setPage(null)} />}</Suspense>}
@@ -156,6 +159,7 @@ window.addEventListener('hashchange', openLink);
 
 startSync();
 startMirror();
+startUpdates();
 if (location.protocol === 'https:' && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 navigator.storage?.persist?.().catch(() => {});
 

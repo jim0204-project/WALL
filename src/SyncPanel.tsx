@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { encode } from 'uqr';
+import { Places } from './AutoBackup';
 import { local, onPc } from './local';
 import { linkFor } from './core/link';
 import { call, getCode, joinCode, showCode, sync, type BackupConfig } from './sync';
@@ -86,6 +87,7 @@ export function BackupPanel() {
       <label className="field"><span>這台電腦的備份資料夾</span><span className="box">
         <input value={folder} placeholder="例如 D:\平面圖備份" onChange={e => setFolder(e.target.value)} onKeyDown={e => e.stopPropagation()} />
         <button className="text" disabled={!folder.trim()} onClick={link}>套用</button></span></label>
+      <Places sub="平面圖備份" onPick={setFolder} />
       {pc.linked && <div className="chips"><button className="chip" onClick={async () => { try { const s = await local('run', {}); setPc(s); setMsg(s.last?.ok ? `已備份 ${s.last.count} 張圖。` : s.last?.error || '備份失敗。'); } catch (e) { setMsg((e as Error).message); } }}>立即備份</button></div>}
     </> : <p className="note">備份資料夾要在電腦版（localhost:5566）的設定頁指定。電腦關機時不會備份，開機後會自動補做。</p>}
     {status && <p className={status.ok ? 'note' : 'note bad'}>上次備份：{new Date(status.at).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' })}，{status.ok ? `${status.count} 張圖` : '失敗'}</p>}

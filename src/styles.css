@@ -100,6 +100,17 @@ h1, h2, h3, p { margin: 0; }
 .code { font: 600 17px/1.6 ui-monospace, Consolas, monospace; user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; background: var(--navy); padding: 10px 12px; border-radius: 9px; }
 .qr { display: block; width: min(240px, 70vw); height: min(240px, 70vw); border-radius: 9px; }
 .scan { display: block; width: 100%; height: min(100vw, 52vh); object-fit: cover; border-radius: 12px; background: #000; }
+.update { position: absolute; top: calc(var(--top) + 64px); left: 50%; transform: translateX(-50%); width: min(92vw, 420px); padding: 14px 16px 8px; border-radius: 12px; background: #fff; color: var(--navy); line-height: 1.5; z-index: 3; display: grid; gap: 6px; }
+.update h2 { font-size: 17px; }
+.update ul { padding-left: 20px; font-size: 15px; }
+.update p { font-size: 15px; }
+.update .bad { color: #b3261e; }
+.update div { display: flex; justify-content: flex-end; gap: 8px; }
+.update .text { color: var(--navy); }
+.update .go { min-height: 44px; padding: 0 20px; border-radius: 10px; background: var(--navy); color: #fff; font-weight: 700; }
+.steps { padding-left: 22px; display: grid; gap: 14px; font-size: 15px; line-height: 1.6; }
+.steps .chips { margin-top: 6px; }
+a.chip { text-decoration: none; }
 .toast { position: absolute; top: calc(var(--top) + 64px); left: 50%; transform: translateX(-50%); width: max-content; max-width: 92vw; padding: 10px 16px; border-radius: 10px; background: #fff; color: var(--navy); font-weight: 600; line-height: 1.5; z-index: 2; }
 summary { min-height: 40px; display: flex; align-items: center; font-size: 14px; font-weight: 600; cursor: pointer; }
 .layers { max-height: 150px; overflow-y: auto; }

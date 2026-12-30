@@ -4,3 +4,4 @@ declare module 'dxf' {
   export function toPolylines(p: any): { polylines: { layer?: { name: string }; vertices: number[][] }[] };
 }
 declare const __DWG__: string;
+declare const __VERSION__: string;

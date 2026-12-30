@@ -1,36 +1,67 @@
-# W.A.L.L. — Walls, Areas, Lengths & Layouts
+<img src="public/icon-192.png" alt="W.A.L.L. icon" width="96">
 
-手機上畫建築平面圖的網頁 App：畫牆、門窗、柱、樑，擺傢俱，自動黏合與分割，標尺寸與面積，一鍵 3D 預覽，匯入 CAD／SketchUp 檔。
+# W.A.L.L.
 
-## 電腦版
+**W**alls, **A**reas, **L**engths & **L**ayouts
 
-執行 `start.cmd`，瀏覽器會開啟 http://localhost:5566 。第一次要附上雲端網址：
+English | [繁體中文](README.zh-TW.md)
+
+Draw architectural floor plans on your phone, then look at them in 3D. W.A.L.L. is a web app you add to your home screen. It works offline and syncs between your devices through your own free Cloudflare account.
+
+The app's interface is in Traditional Chinese.
+
+## What it does
+
+- **Walls**: drag to draw, with thickness and height. Walls join and split by themselves, and corners can be set to any angle.
+- **Doors, windows, columns, beams and furniture**: place, resize, rotate and copy with corner handles.
+- **Dimensions and areas**: engineering-style dimension lines you can pull away from the object. Lengths in cm, m, mm or Taiwanese feet; areas in m² or ping.
+- **3D preview**: one tap, with a compass and natural light by place, season and time of day.
+- **Import**: DXF, DWG, SKP, GLB, OBJ, STL and DAE. Original files stay on your device.
+- **Files**: one `.wall` file per plan, saved to iCloud Drive, Google Drive, your phone or a folder on your PC.
+
+## Use your own copy
+
+Everyone runs their own copy on a free Cloudflare account. Plans, sync codes and access tokens stay in your accounts and on your devices; the author cannot see them.
+
+When a new version is published here, your app shows what changed and lets you choose whether to update.
+
+**[Set up your own copy](docs/self-hosting.md)**
+
+## Automatic backup
+
+| Where you use it | How it backs up |
+| --- | --- |
+| iPhone, iPad | A daily automation in Apple's Shortcuts app saves all plans to the folder you choose. The steps are in the app's settings. |
+| Android, or Chrome and Edge on a computer | Choose a folder once in the settings. Plans are saved there while the app is open. |
+| Windows desktop version | Choose a local, iCloud Drive or Google Drive folder. Plans are saved as you edit, and scheduled backups keep older copies. |
+
+## Windows desktop version
+
+You need [Git](https://git-scm.com/download/win) and [Node.js 22](https://nodejs.org/). Clone this repository, then run the following once with the address of your own copy:
 
 ```
-start.cmd https://你的網址.workers.dev
+start.cmd https://<your-address>.workers.dev
 ```
 
-電腦版啟動時與每 6 小時會從 GitHub 更新。備份資料夾在「設定 → 定時備份到電腦」指定；每張平面圖各存一個 `.wall` 檔的資料夾，在左上角圖名裡的「存檔資料夾」指定，本機設定存在 `.local/`，不會進版本控制。
+After that, open `start.cmd`. It runs at http://localhost:5566 and is only reachable from the same computer. Local settings are kept in `.local/`, which is never committed.
 
-## 用自己的帳號架設
-
-每個人可以用自己的免費 Cloudflare 帳號架一份，資料各自獨立，並自動跟著這裡的改版更新。步驟見 [自己架設](docs/自己架設.md)。
-
-## 自動部署
-
-推送到 `main` 後，GitHub Actions 會測試、建置並部署到 Cloudflare。只要在倉庫的 Actions secrets 設定 `CLOUDFLARE_API_TOKEN`（建立方式與上面的說明相同）；沒有設定時不會部署。
-
-## 開發
+## Development
 
 ```
 npm install
 npx wrangler d1 migrations apply wall-db --local
 npx wrangler dev --port 8787   # API
-npm run dev                    # 畫面，5567 埠
+npm run dev                    # interface, port 5567
 npm test
-npm run deploy                 # 測試、建置、部署到 Cloudflare
+npm run release -- "What changed"
 ```
 
-- `src/core/`：幾何、吸附、單位、底圖轉牆（純函式，有測試）
-- `worker/`：同步 API 與每日快照（Cloudflare Workers + D1）
-- `desktop/`：電腦版伺服器與定時備份
+`npm run release` runs the tests and the build. Only if everything passes does it raise the version, commit and push. A push to `main` deploys the author's site when the `CLOUDFLARE_API_TOKEN` secret is set; other people's copies wait until their owners choose to update.
+
+| Folder | Contents |
+| --- | --- |
+| `src/core/` | Geometry, snapping, units and tracing: pure functions with tests |
+| `src/` | Editor, 3D view and panels (React, Canvas, three.js) |
+| `worker/` | Sync API and daily snapshots (Cloudflare Workers and D1) |
+| `desktop/` | Windows desktop server, folder saving and scheduled backups |
+| `scripts/` | Release and deployment |

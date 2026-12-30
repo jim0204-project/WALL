@@ -3,6 +3,7 @@ import { defaultSettings, emptyPlan, type Plan, type Project, type Pt, type Sett
 import { planarize, uid } from './core/geometry';
 import { itemOf } from './core/furniture';
 import type { UnderData } from './core/trace';
+import type { Update } from './update';
 
 export type Tool = 'select' | 'wall' | 'opening' | 'column' | 'beam' | 'furniture' | 'dim';
 export type Selection = { type: 'opening' | 'wall' | 'node' | 'column' | 'beam' | 'furniture' | 'dim' | 'room' | 'underlay'; id: string } | null;
@@ -36,6 +37,10 @@ export interface State {
   /** 電腦版的存檔資料夾；null 表示不是電腦版 */
   saveFolder: string | null;
   folderError: string;
+  /** 瀏覽器選的自動備份資料夾 */
+  dir: { name: string; state: 'on' | 'ask' | 'failed' } | null;
+  update: Update | null;
+  updateOpen: boolean;
 }
 
 export const K = { space: 'wall:space', sync: 'wall:sync', index: 'wall:index', last: 'wall:last', settings: 'wall:settings', saved: 'wall:saved', files: 'wall:files', project: (id: string) => `wall:p:${id}` };
@@ -63,7 +68,7 @@ function init(): State {
   return {
     project, projects, past: [], future: [], settings: { ...defaultSettings, ...saved },
     tool: project.plan.walls.length ? 'select' : 'wall', sel: null, chain: null, detach: false, saveError: false, sync: 'busy', mode: null, calib: null, under: null, notice: '', join: null,
-    saved: read<Record<string, number>>(K.saved) ?? {}, saveFolder: null, folderError: '',
+    saved: read<Record<string, number>>(K.saved) ?? {}, saveFolder: null, folderError: '', dir: null, update: null, updateOpen: false,
   };
 }
 
@@ -156,6 +161,19 @@ export function markSaved(ps: Project[]) {
   const saved = { ...state.saved, ...Object.fromEntries(ps.map(p => [p.id, p.updatedAt])) };
   write(K.saved, saved);
   setState({ saved });
+}
+
+/** 讀入整份備份：只補上 App 裡沒有的圖，已經有的不動 */
+export function importBackup(raw: any): { added: number; kept: number } {
+  let added = 0, kept = 0;
+  const alias = read<Record<string, string>>(K.files) ?? {};
+  for (const p of raw.projects) {
+    if (typeof p?.data !== 'string') continue;
+    if (loadProject(p.id) || (alias[p.id] && loadProject(alias[p.id]))) { kept++; continue; }
+    importProject(JSON.stringify({ format: 'wall', id: p.id, name: p.name, updatedAt: p.updatedAt, plan: JSON.parse(p.data) }));
+    added++;
+  }
+  return { added, kept };
 }
 
 /** 讀入 .wall 檔：逐項檢查，壞掉的項目捨棄 */

@@ -1,73 +1,59 @@
-# 自動部署到 Cloudflare。
-# 本倉庫：推送到 main 就部署。別人的分支倉庫（fork）：每天檢查一次，有新版才部署到他自己的帳號。
-# 只需要一個 Secret：CLOUDFLARE_API_TOKEN。設定方式見 docs/自己架設.md
-name: 部署
+# Deploys to Cloudflare. Needs one repository secret: CLOUDFLARE_API_TOKEN
+#
+# This repository: every push to main is deployed.
+# Forks: nothing is deployed until the site's owner asks for it, either with the
+#   "Update" button in the app or with "Run workflow" here. See docs/self-hosting.md
+name: Deploy
 on:
   push:
     branches: [main]
   schedule:
-    - cron: '37 18 * * *' # 台灣時間 02:37
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 permissions:
   contents: read
+  actions: write
 concurrency: deploy
 jobs:
   deploy:
-    if: github.event_name != 'schedule' || github.repository != 'jim0204-project/WALL'
+    if: github.event_name != (github.repository == 'jim0204-project/WALL' && 'schedule' || 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # GitHub pauses schedules in repositories without activity; keep this one on
+      - if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/enable" || true
       - id: token
         env:
           TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          if [ -n "$TOKEN" ]; then echo "ok=1" >> "$GITHUB_OUTPUT"; else echo "::notice::還沒設定 CLOUDFLARE_API_TOKEN，這次不部署。"; fi
-      # 程式一律取自原作者的 main，分支倉庫不需要自己同步
+          if [ -n "$TOKEN" ]; then echo "ok=1" >> "$GITHUB_OUTPUT"; else echo "::notice::CLOUDFLARE_API_TOKEN is not set, nothing to deploy."; fi
+      # The code always comes from the original repository, so forks never need syncing
       - if: steps.token.outputs.ok
         uses: actions/checkout@v7
         with:
           repository: jim0204-project/WALL
           ref: main
           persist-credentials: false
-      - id: version
-        if: steps.token.outputs.ok
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - id: live
-        if: steps.token.outputs.ok
-        uses: actions/cache/restore@v6
-        with:
-          path: .deployed
-          key: deployed-${{ steps.version.outputs.sha }}
       - id: go
-        if: steps.token.outputs.ok && (github.event_name != 'schedule' || steps.live.outputs.cache-hit != 'true')
-        run: echo "ok=1" >> "$GITHUB_OUTPUT"
+        if: steps.token.outputs.ok
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != schedule ] || node scripts/deploy.mjs --wanted; then echo "ok=1" >> "$GITHUB_OUTPUT"; fi
       - if: steps.go.outputs.ok
         uses: actions/setup-node@v7
         with:
           node-version: 22
       - if: steps.go.outputs.ok
         run: npm ci && npm test && npm run build
-      # 權杖只給這一步；公開的紀錄裡不留網址與帳號
+      # Logs are public: hide the site address and account details
       - if: steps.go.outputs.ok
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           WRANGLER_SEND_METRICS: 'false'
         run: |
-          node scripts/deploy.mjs 2>&1 | sed -uE 's#https?://[^ ]*workers\.dev[^ ]*#（你的網址，請到 Cloudflare 查看）#g; s#[^ ]+@[^ ]+\.[^ ]+#***#g; s#[0-9a-f]{32}#***#g'
-          date > .deployed
-      - if: steps.go.outputs.ok && steps.live.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: .deployed
-          key: deployed-${{ steps.version.outputs.sha }}
-  # GitHub 會停用 60 天沒有動靜的倉庫排程；分支倉庫每次執行都重新啟用自己
-  awake:
-    if: github.event_name == 'schedule' && github.repository != 'jim0204-project/WALL'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/enable"
+          node scripts/deploy.mjs 2>&1 | sed -uE 's#https?://[^ ]*workers\.dev[^ ]*#(your address: see Workers \& Pages in Cloudflare)#g; s#[^ ]+@[^ ]+\.[^ ]+#***#g; s#[0-9a-f]{32}#***#g'

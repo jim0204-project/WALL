@@ -5,13 +5,15 @@ import { againstWall, CATALOG, GROUPS, itemOf, KINDS, newFurniture, resizeFurnit
 import { viewCenter } from './Editor';
 import { setFolder } from './folder';
 import { local } from './local';
+import { AutoBackup, Places } from './AutoBackup';
+import { VersionPanel } from './UpdateNotice';
 import { removeUnder, safeName, saveFile } from './files';
 import { BackupPanel, Snapshots, SyncPanel } from './SyncPanel';
 import { wallLength } from './core/shape';
 import { editLen, fmtArea, fmtLen, parseLen, UNIT_NAME } from './core/units';
 import { shapeOf } from './render';
 import {
-  commit, deleteProject, exportText, getState, importProject, loadProject, markSaved, newProject, openProject, renameProject, setState, updateSettings, useStore,
+  commit, deleteProject, exportText, getState, importBackup, importProject, loadProject, markSaved, newProject, openProject, renameProject, setState, updateSettings, useStore,
 } from './store';
 
 /** 數字欄位：按完成或離開時套用；看不懂或超出範圍就還原 */
@@ -325,6 +327,7 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
         <LenField label="厚度" mm={s.wallThickness} min={10} max={2000} onSet={v => set({ wallThickness: v })} />
         <LenField label="高度" mm={s.wallHeight} min={10} max={50000} onSet={v => set({ wallHeight: v })} />
       </div>
+      <AutoBackup />
       <BackupPanel />
       <h3>吸附與顯示</h3>
       <Seg label="角度吸附" value={s.angleStep} onSet={v => set({ angleStep: v })} options={[[0, '關閉'], [5, '5°'], [15, '15°'], [45, '45°'], [90, '90°']]} />
@@ -332,6 +335,7 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
       <Seg label="格線" value={+s.showGrid} onSet={v => set({ showGrid: !!v })} options={onoff} />
       <Seg label="牆長標註" value={+s.showDims} onSet={v => set({ showDims: !!v })} options={onoff} />
       <Seg label="非直角的角度" value={+s.showAngles} onSet={v => set({ showAngles: !!v })} options={onoff} />
+      <VersionPanel />
     </Page>
   );
 }
@@ -364,6 +368,7 @@ function FolderPanel({ onOpen }: { onOpen: (text: string, file: string) => void 
     <label className="field"><span>平面圖會自動存成檔案，放在這個資料夾</span><span className="box">
       <input value={folder} placeholder="例如 D:\\平面圖" onChange={e => setText(e.target.value)} onKeyDown={e => e.stopPropagation()} />
       <button className="text" disabled={!folder.trim() || folder.trim() === saveFolder} onClick={apply}>套用</button></span></label>
+    <Places sub="平面圖" onPick={setText} />
     {(msg || folderError) && <p className="note bad" role="alert">{msg || `存檔失敗：${folderError}`}</p>}
     {saveFolder && !folderError && <p className="note">每張圖一個檔，修改後會自動更新。在 App 裡刪除圖時，資料夾裡的檔案會留著。</p>}
     {others.length > 0 && <><p className="note">資料夾裡的其他檔案</p><ul className="list">{others.map(f => <li key={f.file}>
@@ -384,12 +389,18 @@ export function ProjectsPage({ onClose, onImport }: { onClose: () => void; onImp
   const open = (texts: string[], file?: string) => {
     let bad = 0, note = '';
     for (const t of texts) try {
+      const raw = JSON.parse(t);
+      if (Array.isArray(raw?.projects)) {
+        const { added, kept } = importBackup(raw);
+        note = `從備份加入 ${added} 張圖${kept ? `，${kept} 張已經在 App 裡，沒有更動` : ''}。`;
+        continue;
+      }
       const r = importProject(t);
       note = OPENED[r] || note;
       if (file && r === 'new') local('file-adopt', { file, id: getState().project.id }).catch(() => {});
     } catch { bad++; }
     if (note) setState({ notice: note });
-    if (bad) setError(`${texts.length > 1 ? `有 ${bad} 個檔案` : '這個檔案'}打不開。請選擇由 W.A.L.L. 存的 .wall 檔。`);
+    if (bad) setError(`${texts.length > 1 ? `有 ${bad} 個檔案` : '這個檔案'}打不開。請選擇由 W.A.L.L. 存的 .wall 檔或備份檔。`);
     else onClose();
   };
   const status = (p: { id: string; updatedAt: number }) => (saved[p.id] === p.updatedAt ? '已存檔' : saved[p.id] ? '有修改還沒存檔' : '還沒存成檔案');
@@ -427,7 +438,7 @@ export function ProjectsPage({ onClose, onImport }: { onClose: () => void; onImp
       <p className="note">{rooms.length} 個空間，合計 {fmtArea(total, settings).join('，')}</p>
       {pc ? <FolderPanel onOpen={(t, file) => open([t], file)} /> : <>
         <h3>存到手機或雲端硬碟</h3>
-        <p className="note">按「存檔」後選「儲存到檔案」，就能放到 iCloud 雲碟、Google 雲端硬碟或手機裡。之後按「開啟檔案」隨時打開。平常畫的內容也會自動留在 App 裡。</p>
+        <p className="note">按「存檔」後選「儲存到檔案」，就能放到 iCloud 雲碟、Google 雲端硬碟或手機裡。之後按「開啟檔案」隨時打開。平常畫的內容也會自動留在 App 裡。想要自動存檔，到「設定」的「自動備份到資料夾」。</p>
         {unsaved.length > 1 && <div className="chips"><button className="chip" onClick={() => saveProjects(unsaved.map(p => p.id))}>一次存 {unsaved.length} 張還沒存的圖</button></div>}
       </>}
       <p className="note">匯入可開 DXF、DWG、SKP、GLB、OBJ、STL、DAE，原檔只留在這台裝置。</p>

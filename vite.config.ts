@@ -18,7 +18,7 @@ const precache: Plugin = {
 // 5566 留給電腦版（desktop/server.mjs）；開發伺服器用 5567，API 轉給 wrangler dev
 export default defineConfig({
   plugins: [react(), precache],
-  define: { __DWG__: JSON.stringify(dwg) },
+  define: { __DWG__: JSON.stringify(dwg), __VERSION__: JSON.stringify(JSON.parse(readFileSync('public/version.json', 'utf8')).version) },
   build: { chunkSizeWarningLimit: 1500 },
   server: { port: 5567, strictPort: true, proxy: { '/api': 'http://127.0.0.1:8787' } },
 });

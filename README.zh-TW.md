@@ -1,0 +1,65 @@
+<img src="public/icon-192.png" alt="W.A.L.L. 圖示" width="96">
+
+# W.A.L.L.
+
+**W**alls, **A**reas, **L**engths & **L**ayouts
+
+[English](README.md) | 繁體中文
+
+在手機上畫建築平面圖，再用 3D 查看。W.A.L.L. 是可以加到主畫面的網頁 App，離線也能用，並透過你自己的免費 Cloudflare 帳號在各裝置間同步。
+
+## 功能
+
+- **牆**：拖曳就能畫，可設厚度與高度。牆會自動黏合與分割，轉角可以設成任意角度。
+- **門窗、柱、樑、傢俱**：用四個角的按鈕縮放、旋轉、複製。
+- **尺寸與面積**：工程圖樣式的尺寸線，可以拉離物件。長度可用公分、公尺、公釐、台尺，面積可用平方公尺、坪。
+- **3D 預覽**：一鍵開啟，有指北針，並可依地點、季節、時間設定自然光線。
+- **匯入**：DXF、DWG、SKP、GLB、OBJ、STL、DAE，原檔只留在你的裝置。
+- **檔案**：每張圖一個 `.wall` 檔，可存到 iCloud 雲碟、Google 雲端硬碟、手機或電腦資料夾。
+
+## 架設你自己的一份
+
+每個人用自己的免費 Cloudflare 帳號架一份。圖面、同步碼與權杖都在你自己的帳號和裝置裡，原作者看不到。
+
+這裡發布新版時，你的 App 會告訴你改了什麼，由你決定要不要更新。
+
+**[架設步驟](docs/自己架設.md)**
+
+## 自動備份
+
+| 使用方式 | 備份方式 |
+| --- | --- |
+| iPhone、iPad | 用內建「捷徑」的每日自動化，把全部的圖存到你選的資料夾。步驟在 App 的設定裡。 |
+| Android，或電腦上的 Chrome、Edge | 在設定裡選一次資料夾，之後 App 開著時會自動存進去。 |
+| Windows 電腦版 | 選電腦、iCloud 雲碟或 Google 雲端硬碟的資料夾。修改時自動存檔，也可以定時備份並保留舊的版本。 |
+
+## Windows 電腦版
+
+需要 [Git](https://git-scm.com/download/win) 與 [Node.js 22](https://nodejs.org/)。下載這個倉庫後，第一次執行時附上你自己的網址：
+
+```
+start.cmd https://<你的網址>.workers.dev
+```
+
+之後直接開 `start.cmd`。它在 http://localhost:5566 執行，只有這台電腦連得到。本機設定存在 `.local/`，不會進版本控制。
+
+## 開發
+
+```
+npm install
+npx wrangler d1 migrations apply wall-db --local
+npx wrangler dev --port 8787   # API
+npm run dev                    # 畫面，5567 埠
+npm test
+npm run release -- "這版改了什麼"
+```
+
+`npm run release` 會先測試和建置，全部通過才提高版本號、提交並推送。推送到 `main` 後，有設定 `CLOUDFLARE_API_TOKEN` 時會部署原作者的網站；別人的網站要等他們自己選擇更新。
+
+| 資料夾 | 內容 |
+| --- | --- |
+| `src/core/` | 幾何、吸附、單位、底圖轉牆（純函式，有測試） |
+| `src/` | 編輯器、3D 檢視、面板（React、Canvas、three.js） |
+| `worker/` | 同步 API 與每日快照（Cloudflare Workers 與 D1） |
+| `desktop/` | Windows 電腦版伺服器、存檔資料夾與定時備份 |
+| `scripts/` | 發布與部署 |

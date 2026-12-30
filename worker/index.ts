@@ -1,4 +1,5 @@
-interface Env { DB: D1Database; ASSETS: Fetcher }
+/** SITE_REPO：自己架設的網站才有，指向他的 GitHub 倉庫 */
+interface Env { DB: D1Database; ASSETS: Fetcher; SITE_REPO?: string }
 
 const MAX_SPACES = 50, MAX_PROJECTS = 300, MAX_BYTES = 1_000_000;
 const json = (v: unknown, status = 200) => Response.json(v, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -41,9 +42,24 @@ async function api(req: Request, env: Env, path: string[]): Promise<Response> {
     }
   }
 
+  // 自己架設的網站：由使用者決定更新。這裡只留下記號，部署由他自己的 GitHub Actions 執行
+  if (res === 'update') {
+    if (!env.SITE_REPO) return json({ ask: false });
+    if (m === 'GET') {
+      const w = await db.prepare("SELECT value FROM site WHERE key = 'wanted'").first<{ value: string }>();
+      return json({ ask: true, wanted: w && JSON.parse(w.value), page: `https://github.com/${env.SITE_REPO}/actions/workflows/deploy.yml` });
+    }
+    if (m === 'POST') {
+      const b = await req.json<any>();
+      if (!/^\d+\.\d+\.\d+$/.test(b?.version)) return fail(400, 'bad version');
+      await db.prepare("INSERT INTO site (key, value) VALUES ('wanted', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(JSON.stringify({ version: b.version, at: Date.now() })).run();
+      return json({ ok: true });
+    }
+  }
+
   if (res === 'backup' && m === 'GET') {
     const r = await db.prepare('SELECT id, name, updated_at AS updatedAt, data FROM projects WHERE space = ? AND deleted = 0').bind(space).all();
-    return json({ projects: r.results });
+    return json({ format: 'wall-backup', at: Date.now(), projects: r.results });
   }
 
   if (res === 'snapshots' && m === 'GET') {

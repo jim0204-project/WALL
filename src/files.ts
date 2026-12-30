@@ -33,7 +33,7 @@ const open = () => new Promise<IDBDatabase>((ok, no) => {
   r.onsuccess = () => ok(r.result);
   r.onerror = () => no(r.error);
 });
-async function store<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest): Promise<T> {
+export async function store<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest): Promise<T> {
   const db = await open();
   try {
     return await new Promise<T>((ok, no) => {
