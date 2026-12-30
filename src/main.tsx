@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { Editor } from './Editor';
 import { FurnitureLibrary, Inspector, ProjectsPage, SettingsPage } from './Panels';
 import { deleteWall } from './core/geometry';
+import { removeItem } from './core/handles';
 import { importError, importFile } from './importer';
 import { placeUnder } from './files';
 import { startSync } from './sync';
@@ -29,12 +30,11 @@ function removeSelected() {
   const { sel, project: { plan } } = getState();
   if (!sel) return;
   if (sel.type === 'wall') commit(deleteWall(plan, sel.id));
-  else if (sel.type === 'column') commit({ ...plan, columns: plan.columns.filter(k => k.id !== sel.id) });
-  else if (sel.type === 'opening') commit({ ...plan, openings: plan.openings.filter(k => k.id !== sel.id) });
-  else if (sel.type === 'beam') commit({ ...plan, beams: plan.beams.filter(k => k.id !== sel.id) });
-  else if (sel.type === 'furniture') commit({ ...plan, furniture: plan.furniture.filter(k => k.id !== sel.id) });
-  else if (sel.type === 'dim') commit({ ...plan, dims: plan.dims.filter(k => k.id !== sel.id) });
-  else return;
+  else {
+    const next = removeItem(plan, sel);
+    if (next === plan) return;
+    commit(next);
+  }
   setState({ sel: null });
 }
 

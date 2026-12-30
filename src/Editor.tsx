@@ -7,17 +7,19 @@ import { inside, wallLength } from './core/shape';
 import { placeOpening, wallUnder } from './core/openings';
 import { addTraced, nearestVertex, segmentsIn, traceWalls } from './core/trace';
 import { furniturePolygon, itemOf, snapFurniture } from './core/furniture';
+import { angleOf, duplicate, frameOf, handlesOf, removeItem, resizeItem, rotateItem, snapTurn, type HandleKind } from './core/handles';
 import { loadUnder } from './files';
 import { snapOffset, snapPoint, type Snap } from './core/snap';
 import { fmtLen, UNIT_NAME } from './core/units';
 import { beamPolygon, bounds, columnPolygon, drawScene, shapeOf, toScreen, toWorld, type Draft, type Overlay, type View } from './render';
-import { commit, getState, setState, useStore, type Selection } from './store';
+import { commit, getState, setState, updateSettings, useStore, type Selection } from './store';
 
 type Act =
   | { kind: 'draw'; start: Pt; origin: Snap; draft: Draft | null }
   | { kind: 'place' }
   | { kind: 'pan'; last: Pt; start: Pt; hit: Selection; moved: boolean }
-  | { kind: 'drag'; start: Pt; world: Pt; hit: NonNullable<Selection>; end?: 'p1' | 'p2'; base: Plan; moved: boolean; loose?: string[] }
+  | { kind: 'drag'; start: Pt; world: Pt; hit: NonNullable<Selection>; end?: 'p1' | 'p2'; base: Plan; moved: boolean; loose?: string[]; copyOf?: NonNullable<Selection>; grab?: Pt }
+  | { kind: 'handle'; fn: HandleKind; start: Pt; world: Pt; on: NonNullable<Selection>; base: Plan; moved: boolean }
   | { kind: 'pinch'; d: number; mid: Pt; view: View }
   | { kind: 'under'; world: Pt; base: Plan }
   | { kind: 'box'; from: Pt; to: Pt }
@@ -52,7 +54,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
     const g = el.getContext('2d')!;
     const a = act.current;
     const o: Overlay = {
-      sel: st.sel, chain: st.tool === 'wall' ? st.chain : null, snap: snap.current,
+      sel: st.sel, held: a?.kind === 'handle' && a.moved ? a.fn : undefined, chain: st.tool === 'wall' ? st.chain : null, snap: snap.current,
       draft: a?.kind === 'draw' && a.draft ? a.draft : st.calib ? { kind: 'dim', from: st.calib.from, to: st.calib.to, width: 0 } : undefined,
       under: st.under, box: a?.kind === 'box' ? [a.from, a.to] : undefined, ...extra.current,
     };
@@ -94,6 +96,30 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
   useEffect(() => {
     viewCenter = () => { const el = canvas.current!; return toWorld(view.current, { x: el.clientWidth / 2, y: el.clientHeight * 0.4 }); };
   }, []);
+  // 選取後下方面板會升起：物件或它的功能鈕被蓋住時，或超出畫面時，把圖移到看得見的地方
+  useEffect(() => {
+    const st = getState(), el = canvas.current!;
+    if (!st.sel || act.current) return;
+    const at = handlesOf(st.project.plan, st.sel, view.current.s).map(h => toScreen(view.current, h.at));
+    if (!at.length) return;
+    /** 要移動多少才會落在 low–high 之間；放不下就不勉強 */
+    const need = (vs: number[], low: number, high: number) => {
+      const over = Math.max(...vs) - high, room = Math.min(...vs) - low;
+      return over > 0 ? Math.min(over, Math.max(0, room)) : room < 0 ? Math.max(room, over) : 0;
+    };
+    const by = need(at.map(q => q.y), 90, (document.querySelector('.bottom .sheet')?.getBoundingClientRect().top ?? el.clientHeight) - 26), bx = need(at.map(q => q.x), 20, el.clientWidth - 20);
+    if (Math.abs(by) < 1 && Math.abs(bx) < 1) return;
+    const from = view.current, t0 = performance.now();
+    let id = requestAnimationFrame(function step(t) {
+      if (act.current) return;
+      const k = Math.min(1, Math.max(0, (t - t0) / 180));
+      const e = k * (2 - k) / from.s;
+      view.current = { ...from, x: from.x + bx * e, y: from.y + by * e };
+      paint();
+      if (k < 1) id = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [sel, proj.plan]);
   useEffect(() => { loadUnder(); }, [proj.id, proj.plan.underlay?.name]);
   useEffect(() => {
     const ro = new ResizeObserver(() => { if (fitted.current) redraw(); else fit(); });
@@ -129,6 +155,17 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
   const snapTo = (plan: Plan, p: Pt, tol: number, from?: Pt, skip?: Set<string>) =>
     snapPoint(plan, p, { tol, settings: getState().settings, from, skip, under: underOf(tol * 0.7) });
 
+  /** 選取物件四角的功能鈕；樑與標註的端點靠得更近時讓給端點 */
+  function handleAt(p: Pt, touch: boolean): HandleKind | undefined {
+    const { project: { plan }, sel: cur, mode: m } = getState();
+    if (!cur || m) return;
+    const v = view.current, d = (q: Pt) => dist(toScreen(v, q), p);
+    const h = handlesOf(plan, cur, v.s).map(k => ({ k, d: d(k.at) })).sort((a, b) => a.d - b.d)[0];
+    if (!h || h.d > (touch ? 24 : 16)) return;
+    const ends = [...plan.beams, ...plan.dims].find(k => k.id === cur.id);
+    return ends && Math.min(d(ends.p1), d(ends.p2)) < h.d ? undefined : h.k.kind;
+  }
+
   function hitTest(p: Pt, touch: boolean): { sel: Selection; end?: 'p1' | 'p2' } {
     const { project: { plan }, settings: set, sel: cur } = getState();
     const v = view.current, w = toWorld(v, p), pad = (touch ? 12 : 6) / v.s;
@@ -139,10 +176,10 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
       for (const id of k ? [k.a, k.b] : []) if (near(pos.get(id)!, touch ? 26 : 14)) return { sel: { type: 'node', id } };
     }
     const beamEnd = (id: string, px: number) => {
-      const b = plan.beams.find(m => m.id === id);
+      const b = [...plan.beams, ...plan.dims].find(m => m.id === id);
       return b && near(b.p1, px) ? 'p1' as const : b && near(b.p2, px) ? 'p2' as const : undefined;
     };
-    if (cur?.type === 'beam') { const end = beamEnd(cur.id, touch ? 26 : 14); if (end) return { sel: cur, end }; }
+    if (cur?.type === 'beam' || cur?.type === 'dim') { const end = beamEnd(cur.id, touch ? 26 : 14); if (end) return { sel: cur, end }; }
     for (const k of plan.openings) {
       const m = placeOpening(plan, k), s = m && dot(sub(w, m.a), m.dir);
       if (m && s! >= m.s1 && s! <= m.s2 && Math.abs(m.dir.x * (w.y - m.a.y) - m.dir.y * (w.x - m.a.x)) <= m.wall.thickness / 2 + pad) return { sel: { type: 'opening', id: k.id } };
@@ -172,6 +209,8 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
   };
 
   function reset() {
+    // 複製到一半被取消（例如改成兩指縮放）時，選取回到原件
+    if (act.current?.kind === 'drag' && act.current.copyOf) setState({ sel: act.current.copyOf });
     act.current = null; live.current = null; snap.current = undefined; finger.current = null;
     setReadout('');
     redraw();
@@ -201,10 +240,12 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
       setState({ calib: null });
       return;
     }
+    const fn = handleAt(p, touch);
+    if (fn) { act.current = { kind: 'handle', fn, start: p, world: w, on: st.sel!, base: plan, moved: false }; return; }
     if (st.tool === 'opening') { act.current = { kind: 'pan', last: p, start: p, hit: null, moved: false }; return; }
     if (st.tool === 'select' || st.tool === 'furniture') {
       const h = hitTest(p, touch);
-      if (h.sel && h.sel.type !== 'room' && h.sel.type !== 'dim') act.current = { kind: 'drag', start: p, world: w, hit: h.sel, end: h.end, base: plan, moved: false };
+      if (h.sel && h.sel.type !== 'room') act.current = { kind: 'drag', start: p, world: w, hit: h.sel, end: h.end, base: plan, moved: false };
       else act.current = { kind: 'pan', last: p, start: p, hit: h.sel, moved: false };
       return;
     }
@@ -263,6 +304,27 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
       a.draft = { kind, from, to, width: kind === 'beam' ? set.beam.width : set.wallThickness };
       snap.current = to;
       say(from, to);
+    } else if (a.kind === 'handle') {
+      if (!a.moved && dist(p, a.start) < SLOP) return;
+      a.moved = true;
+      if (a.fn === 'copy') {
+        // 從複製鈕拖出去：複製一份並直接跟著手指走
+        const c = duplicate(a.base, a.on, false), f = frameOf(a.base, a.on);
+        if (c && f) {
+          const hit = { ...a.on, id: c.id };
+          act.current = { kind: 'drag', start: a.start, world: a.world, hit, base: c.plan, moved: true, copyOf: a.on, grab: sub(a.world, f.c) };
+          setState({ sel: hit });
+          drag(act.current as Extract<Act, { kind: 'drag' }>, w, tol);
+        }
+      } else if (a.fn === 'rotate') {
+        const c = frameOf(a.base, a.on)!.c, turn = (q: Pt) => Math.atan2(q.y - c.y, q.x - c.x) * 180 / Math.PI;
+        live.current = rotateItem(a.base, a.on, snapTurn(a.base, a.on, turn(w) - turn(a.world), set.angleStep));
+        setReadout(`${Number(angleOf(live.current, a.on).toFixed(1))}°`);
+      } else if (a.fn === 'resize') {
+        live.current = resizeItem(a.base, shapeOf(a.base, set.areaBasis).walls, a.on, sub(w, a.world), tol);
+        const f = frameOf(live.current, a.on)!, wide = fmtLen(f.hw * 2, set, true);
+        setReadout(a.on.type === 'opening' ? `寬 ${wide}` : f.can.includes('rotate') ? `${fmtLen(f.hw * 2, set)} × ${fmtLen(f.hd * 2, set, true)}` : `直徑 ${wide}`);
+      }
     } else if (a.kind === 'drag') {
       if (!a.moved && dist(p, a.start) < SLOP) return;
       if (!a.moved) {
@@ -300,7 +362,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
       })));
       setReadout(`移動 ${fmtLen(Math.hypot(off, along), set, true)}`);
     } else if (hit.type === 'opening') {
-      const o = base.openings.find(m => m.id === hit.id)!, k = wallUnder(base, w, tol * 3);
+      const o = base.openings.find(m => m.id === hit.id)!, k = wallUnder(base, a.grab ? sub(w, a.grab) : w, tol * 3);
       if (k) live.current = { ...base, openings: base.openings.map(m => (m === o ? { ...o, wall: k.wall.id, t: k.t } : m)) };
     } else if (hit.type === 'column') {
       const c = base.columns.find(m => m.id === hit.id)!, rest = { ...base, columns: base.columns.filter(m => m !== c) };
@@ -312,8 +374,8 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
       const at = snapFurniture(base, shapeOf(base, set.areaBasis).walls, { ...f, x: f.x + d.x, y: f.y + d.y }, tol);
       live.current = { ...base, furniture: base.furniture.map(m => (m === f ? { ...f, ...at } : m)) };
       setReadout(itemOf(f.kind)?.name ?? '');
-    } else if (hit.type === 'beam') {
-      const b = base.beams.find(m => m.id === hit.id)!;
+    } else if (hit.type === 'beam' || hit.type === 'dim') {
+      const b = [...base.beams, ...base.dims].find(m => m.id === hit.id)!;
       let next = b;
       if (a.end) {
         const from = a.end === 'p1' ? b.p2 : b.p1, s = snapPoint(base, w, { tol, settings: set, from });
@@ -325,7 +387,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
         snap.current = s;
         next = { ...b, p1: { x: s.x, y: s.y }, p2: { x: s.x + b.p2.x - b.p1.x, y: s.y + b.p2.y - b.p1.y } };
       }
-      live.current = { ...base, beams: base.beams.map(m => (m === b ? next : m)) };
+      live.current = hit.type === 'dim' ? { ...base, dims: base.dims.map(m => (m === b ? next : m)) } : { ...base, beams: base.beams.map(m => (m === b ? next as typeof m : m)) };
     }
   }
 
@@ -366,6 +428,27 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
     setState({ mode: null, notice: many ? '框選的線條太多，請分區框選。' : walls.length ? `已轉成 ${walls.length} 道牆，請檢查後修正。` : '框內找不到成對的平行線（間距 6–40 公分）。' });
   }
 
+  /** 放開功能鈕：沒拖動算點一下 */
+  function finishHandle(a: Extract<Act, { kind: 'handle' }>) {
+    const { fn, on, base } = a;
+    if (a.moved) {
+      if (!live.current || (fn !== 'rotate' && fn !== 'resize')) return;
+      commit(live.current);
+      // 新尺寸沿用到下一個，與在面板輸入時相同
+      const c = on.type === 'column' && live.current.columns.find(k => k.id === on.id), b = on.type === 'beam' && live.current.beams.find(k => k.id === on.id);
+      if (c) updateSettings({ column: { shape: c.shape, w: c.w, d: c.d, height: c.height } });
+      if (b) updateSettings({ beam: { width: b.width, depth: b.depth, bottom: b.bottom } });
+      const o = on.type === 'opening' && live.current.openings.find(k => k.id === on.id);
+      if (o) updateSettings(o.kind === 'door' ? { door: { width: o.width, height: o.height } } : { window: { width: o.width, height: o.height, sill: o.sill } });
+    } else if (fn === 'delete') { commit(removeItem(base, on)); setState({ sel: null }); }
+    else if (fn === 'rotate') commit(rotateItem(base, on, 90));
+    else if (fn === 'flip') commit({ ...base, openings: base.openings.map(o => (o.id === on.id ? { ...o, flip: (o.flip + 1) % 4 } : o)) });
+    else if (fn === 'copy') {
+      const c = duplicate(base, on, true);
+      if (c) { commit(c.plan); setState({ sel: { ...on, id: c.id } }); } else setState({ notice: '這道牆沒有空位可以再放一個。' });
+    }
+  }
+
   function up(e: React.PointerEvent) {
     const p = local(e), touch = e.pointerType !== 'mouse';
     if (!pointers.current.delete(String(e.pointerId))) return;
@@ -391,7 +474,9 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
         if (st.chain) finishLine('wall', st.chain, snapTo(plan, toWorld(view.current, p), tolOf(touch), st.chain));
         else setState({ chain: { x: a.origin.x, y: a.origin.y }, sel: null });
       }
-    } else if (a.kind === 'drag') {
+    } else if (a.kind === 'handle') finishHandle(a);
+    else if (a.kind === 'drag') {
+      a.copyOf = live.current ? undefined : a.copyOf;
       if (!a.moved) setState({ sel: a.hit, detach: false });
       else if (live.current) {
         let next = planarize(live.current);

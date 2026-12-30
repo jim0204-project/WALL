@@ -5,6 +5,7 @@ import { fmtArea, fmtLen } from './core/units';
 import { along, placeOpening } from './core/openings';
 import { underToWorld, type UnderData } from './core/trace';
 import { furniturePolygon, itemOf, partPolygon, partsOf } from './core/furniture';
+import { angleOf, handlesOf, type HandleKind } from './core/handles';
 import type { Snap } from './core/snap';
 import type { Selection } from './store';
 
@@ -56,8 +57,16 @@ function underPath(d: UnderData, off: string[]): Path2D {
   return p;
 }
 
+/** 功能鈕圖示，24×24，中心為原點 */
+const ICONS: Record<HandleKind, Path2D> = {
+  delete: new Path2D('M-5-5L5 5M5-5L-5 5'),
+  copy: new Path2D('M-2-2h8v8h-8zM-5 3v-8h8'),
+  rotate: new Path2D('M5.5-1.5A6 6 0 1 0 5 3M6-6v4.5h-4.5'),
+  flip: new Path2D('M-6-3H5M2-6L5-3 2 0M6 4H-5M-2 1L-5 4-2 7'),
+  resize: new Path2D('M-5-5L5 5M-5-1v-4h4M5 1v4h-4'),
+};
 export interface Draft { kind: 'wall' | 'beam' | 'dim'; from: Pt; to?: Pt; width: number }
-export interface Overlay { sel: Selection; draft?: Draft; snap?: Snap; chain?: Pt | null; fixed?: string; turn?: string; labels?: boolean; under?: UnderData | null; box?: [Pt, Pt] }
+export interface Overlay { sel: Selection; draft?: Draft; snap?: Snap; chain?: Pt | null; fixed?: string; turn?: string; labels?: boolean; held?: HandleKind; under?: UnderData | null; box?: [Pt, Pt] }
 
 export function drawScene(g: CanvasRenderingContext2D, v: View, W: number, H: number, plan: Plan, set: Settings, o: Overlay) {
   const shape = shapeOf(plan, set.areaBasis);
@@ -278,6 +287,24 @@ export function drawScene(g: CanvasRenderingContext2D, v: View, W: number, H: nu
   }
   if (sel?.type === 'node') { const n = plan.nodes.find(k => k.id === sel.id); if (n) handle(n, 9, COLOR.accent); }
   if (sel?.type === 'beam') { const b = plan.beams.find(k => k.id === sel.id); if (b) { handle(b.p1, 9, COLOR.accent); handle(b.p2, 9, COLOR.accent); } }
+
+  if (sel?.type === 'dim') { const d = plan.dims.find(k => k.id === sel.id); if (d) { handle(d.p1, 7, COLOR.accent); handle(d.p2, 7, COLOR.accent); } }
+  if (sel && o.labels !== false) {
+    for (const h of handlesOf(plan, sel, v.s)) {
+      if (o.held && o.held !== h.kind) continue;
+      const q = S(h.at);
+      g.save();
+      g.translate(q.x, q.y);
+      g.beginPath(); g.arc(0, 0, 14, 0, 7);
+      g.fillStyle = h.kind === 'delete' ? '#c4362b' : '#fff'; g.fill();
+      g.strokeStyle = COLOR.paper; g.lineWidth = 2; g.stroke();
+      // 縮放的箭頭跟著物件的角度轉
+      if (h.kind === 'resize') g.rotate(angleOf(plan, sel) * Math.PI / 180);
+      g.strokeStyle = h.kind === 'delete' ? '#fff' : '#072a6b'; g.lineWidth = 2; g.lineCap = 'round';
+      g.stroke(ICONS[h.kind]);
+      g.restore();
+    }
+  }
 
   if (o.box) {
     const [a, b] = o.box;
