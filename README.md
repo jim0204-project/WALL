@@ -1,67 +1,75 @@
-<img src="public/icon-192.png" alt="W.A.L.L. icon" width="96">
+<img src="public/icon-192.png" alt="W.A.L.L. 圖示" width="96">
 
 # W.A.L.L.
 
 **W**alls, **A**reas, **L**engths & **L**ayouts
 
-English | [繁體中文](README.zh-TW.md)
+繁體中文 | [English](README.en.md)
 
-Draw architectural floor plans on your phone, then look at them in 3D. W.A.L.L. is a web app you add to your home screen. It works offline and syncs between your devices through your own free Cloudflare account.
+**免費的平面圖 App，圖面存在你自己的地方。**
 
-The app's interface is in Traditional Chinese.
+在手機上畫建築平面圖，一鍵用 3D 查看，回到電腦可以接著畫。W.A.L.L. 是可以加到主畫面的網頁 App，離線也能用。
 
-## What it does
+## 免費
 
-- **Walls**: drag to draw, with thickness and height. Walls join and split by themselves, and corners can be set to any angle.
-- **Doors, windows, columns, beams and furniture**: place, resize, rotate and copy with corner handles.
-- **Dimensions and areas**: engineering-style dimension lines you can pull away from the object. Lengths in cm, m, mm or Taiwanese feet; areas in m² or ping.
-- **3D preview**: one tap, with a compass and natural light by place, season and time of day.
-- **Import**: DXF, DWG, SKP, GLB, OBJ, STL and DAE. Original files stay on your device.
-- **Files**: one `.wall` file per plan, saved to iCloud Drive, Google Drive, your phone or a folder on your PC.
+- 全部功能都能免費使用，沒有付費版，也沒有廣告。
+- 需要的 Cloudflare 與 GitHub 帳號，用免費方案就夠。
+- 用 Cloudflare 免費方案時，超過[每日額度](https://developers.cloudflare.com/workers/platform/pricing/)只會暫停同步到額度重置，不會產生費用。
 
-## Use your own copy
+## 資料自己存
 
-Everyone runs their own copy on a free Cloudflare account. Plans, sync codes and access tokens stay in your accounts and on your devices; the author cannot see them.
+- **存在你自己的帳號**：每個人架設自己的一份，圖面與同步碼只在你的裝置和你自己的 Cloudflare 帳號裡，原作者看不到。
+- **備份到你選的資料夾**：iCloud 雲碟、Google 雲端硬碟、手機或電腦硬碟都可以。
+- **檔案可以帶走**：每張圖都能存成一個 `.wall` 檔，自己保管，隨時再打開。
+- **匯入的原檔不上傳**：CAD、SketchUp 等原檔只留在你的裝置。
 
-When a new version is published here, your app shows what changed and lets you choose whether to update.
+**[開始架設你自己的一份](docs/自己架設.md)**
 
-**[Set up your own copy](docs/self-hosting.md)**
+## 功能
 
-## Automatic backup
+- **牆**：拖曳就能畫，可設厚度與高度。牆會自動黏合與分割，轉角可以設成任意角度。
+- **門窗、柱、樑、傢俱**：用四個角的按鈕縮放、旋轉、複製。
+- **尺寸與面積**：工程圖樣式的尺寸線，可以拉離物件。長度可用公分、公尺、公釐、台尺，面積可用平方公尺、坪。
+- **3D 預覽**：一鍵開啟，有指北針，並可依地點、季節、時間設定自然光線。
+- **匯入**：DXF、DWG、SKP、GLB、OBJ、STL、DAE，原檔只留在你的裝置。
+- **多個檔案**：可以存很多張圖，隨時切換。
+- **更新由你決定**：這裡發布新版時，App 會告訴你改了什麼，你可以選擇更新或稍後。
 
-| Where you use it | How it backs up |
+## 自動備份
+
+| 使用方式 | 備份方式 |
 | --- | --- |
-| iPhone, iPad | A daily automation in Apple's Shortcuts app saves all plans to the folder you choose. The steps are in the app's settings. |
-| Android, or Chrome and Edge on a computer | Choose a folder once in the settings. Plans are saved there while the app is open. |
-| Windows desktop version | Choose a local, iCloud Drive or Google Drive folder. Plans are saved as you edit, and scheduled backups keep older copies. |
+| iPhone、iPad | 用內建「捷徑」的每日自動化，把全部的圖存到你選的資料夾。步驟在 App 的設定裡。 |
+| Android，或電腦上的 Chrome、Edge | 在設定裡選一次資料夾，之後 App 開著時會自動存進去。 |
+| Windows 電腦版 | 選電腦、iCloud 雲碟或 Google 雲端硬碟的資料夾。修改時自動存檔，也可以定時備份並保留舊的版本。 |
 
-## Windows desktop version
+## Windows 電腦版
 
-You need [Git](https://git-scm.com/download/win) and [Node.js 22](https://nodejs.org/). Clone this repository, then run the following once with the address of your own copy:
+需要 [Git](https://git-scm.com/download/win) 與 [Node.js 22](https://nodejs.org/)。下載這個倉庫後，第一次執行時附上你自己的網址：
 
 ```
-start.cmd https://<your-address>.workers.dev
+start.cmd https://<你的網址>.workers.dev
 ```
 
-After that, open `start.cmd`. It runs at http://localhost:5566 and is only reachable from the same computer. Local settings are kept in `.local/`, which is never committed.
+之後直接開 `start.cmd`。它在 http://localhost:5566 執行，只有這台電腦連得到。本機設定存在 `.local/`，不會進版本控制。
 
-## Development
+## 開發
 
 ```
 npm install
 npx wrangler d1 migrations apply wall-db --local
 npx wrangler dev --port 8787   # API
-npm run dev                    # interface, port 5567
+npm run dev                    # 畫面，5567 埠
 npm test
-npm run release -- "What changed"
+npm run release -- "這版改了什麼"
 ```
 
-`npm run release` runs the tests and the build. Only if everything passes does it raise the version, commit and push. A push to `main` deploys the author's site when the `CLOUDFLARE_API_TOKEN` secret is set; other people's copies wait until their owners choose to update.
+`npm run release` 會先測試和建置，全部通過才提高版本號、提交並推送。推送到 `main` 後，有設定 `CLOUDFLARE_API_TOKEN` 時會部署原作者的網站；別人的網站要等他們自己選擇更新。
 
-| Folder | Contents |
+| 資料夾 | 內容 |
 | --- | --- |
-| `src/core/` | Geometry, snapping, units and tracing: pure functions with tests |
-| `src/` | Editor, 3D view and panels (React, Canvas, three.js) |
-| `worker/` | Sync API and daily snapshots (Cloudflare Workers and D1) |
-| `desktop/` | Windows desktop server, folder saving and scheduled backups |
-| `scripts/` | Release and deployment |
+| `src/core/` | 幾何、吸附、單位、底圖轉牆（純函式，有測試） |
+| `src/` | 編輯器、3D 檢視、面板（React、Canvas、three.js） |
+| `worker/` | 同步 API 與每日快照（Cloudflare Workers 與 D1） |
+| `desktop/` | Windows 電腦版伺服器、存檔資料夾與定時備份 |
+| `scripts/` | 發布與部署 |
