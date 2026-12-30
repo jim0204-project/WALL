@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Editor } from './Editor';
-import { Inspector, ProjectsPage, SettingsPage } from './Panels';
+import { FurnitureLibrary, Inspector, ProjectsPage, SettingsPage } from './Panels';
 import { deleteWall } from './core/geometry';
 import { importError, importFile } from './importer';
 import { placeUnder } from './files';
@@ -21,6 +21,7 @@ const TOOLS: [Tool, string, string, ReactNode][] = [
   ['opening', '門窗', 'o', <I><path d="M3 20h4M17 20h4M7 20V5h0a13 13 0 0110 15" /></I>],
   ['column', '柱', 'c', <I><rect x="6" y="6" width="12" height="12" /><path d="M6 6l12 12M18 6L6 18" /></I>],
   ['beam', '樑', 'b', <I><path d="M3 9h18M3 15h18" strokeDasharray="4 3" /></I>],
+  ['furniture', '傢俱', 'f', <I><path d="M6 11V7a2 2 0 012-2h8a2 2 0 012 2v4M3 12a2 2 0 014 0v2h10v-2a2 2 0 014 0v6H3zM5 18v2M19 18v2" /></I>],
   ['dim', '標註', 'd', <I><path d="M3 7v10M21 7v10M3 12h18M6 9l-3 3 3 3M18 9l3 3-3 3" /></I>],
 ];
 
@@ -31,6 +32,7 @@ function removeSelected() {
   else if (sel.type === 'column') commit({ ...plan, columns: plan.columns.filter(k => k.id !== sel.id) });
   else if (sel.type === 'opening') commit({ ...plan, openings: plan.openings.filter(k => k.id !== sel.id) });
   else if (sel.type === 'beam') commit({ ...plan, beams: plan.beams.filter(k => k.id !== sel.id) });
+  else if (sel.type === 'furniture') commit({ ...plan, furniture: plan.furniture.filter(k => k.id !== sel.id) });
   else if (sel.type === 'dim') commit({ ...plan, dims: plan.dims.filter(k => k.id !== sel.id) });
   else return;
   setState({ sel: null });
@@ -93,7 +95,7 @@ function App() {
     return () => { window.removeEventListener('keydown', key); vv?.removeEventListener('resize', kb); vv?.removeEventListener('scroll', kb); };
   }, [page, model]);
 
-  const empty = !project.plan.walls.length && !project.plan.columns.length && !project.plan.beams.length;
+  const empty = !project.plan.walls.length && !project.plan.columns.length && !project.plan.beams.length && !project.plan.furniture.length;
   const activeTurn = turn && sel?.type === 'node' ? turn : undefined;
   return (
     <>
@@ -116,6 +118,7 @@ function App() {
           <button className="btn icon" aria-label="顯示全圖" onClick={() => setFit(k => k + 1)}><I><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></I></button>
         </div>
         <Inspector fixed={fixed} setFixed={setFixed} turn={turn} setTurn={setTurn} />
+        {tool === 'furniture' && !sel && <FurnitureLibrary />}
         <nav className="tools" aria-label="工具">
           {TOOLS.map(([t, label, k, icon]) => <button key={t} aria-pressed={tool === t} title={`${label}（${k.toUpperCase()}）`} onClick={() => pick(t)}>{icon}<span>{label}</span></button>)}
         </nav>

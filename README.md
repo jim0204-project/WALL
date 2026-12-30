@@ -1,6 +1,6 @@
 # W.A.L.L. — Walls, Areas, Lengths & Layouts
 
-手機上畫建築平面圖的網頁 App：畫牆、門窗、柱、樑，自動黏合與分割，標尺寸與面積，一鍵 3D 預覽，匯入 CAD／SketchUp 檔。
+手機上畫建築平面圖的網頁 App：畫牆、門窗、柱、樑，擺傢俱，自動黏合與分割，標尺寸與面積，一鍵 3D 預覽，匯入 CAD／SketchUp 檔。
 
 ## 電腦版
 

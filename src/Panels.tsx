@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { LengthUnit, Settings } from './core/types';
 import { angleBetween, deleteWall, dist, nodeMap, otherEnd, setAngle, stretchWall, sub, uid, wallsAt } from './core/geometry';
+import { againstWall, CATALOG, GROUPS, itemOf, KINDS, newFurniture, resizeFurniture, partPolygon, partsOf, type FurnitureKind } from './core/furniture';
+import { viewCenter } from './Editor';
 import { removeUnder, safeName, saveFile } from './files';
 import { BackupPanel, Snapshots, SyncPanel } from './SyncPanel';
 import { wallLength } from './core/shape';
@@ -164,6 +166,33 @@ export function Inspector({ fixed, setFixed, turn, setTurn }: {
     </>, () => commit({ ...plan, columns: plan.columns.filter(k => k !== c) }));
   }
 
+  if (sel.type === 'furniture') {
+    const f = plan.furniture.find(k => k.id === sel.id), it = f && itemOf(f.kind);
+    if (!f || !it) return null;
+    const put = (next: typeof f) => commit({ ...plan, furniture: plan.furniture.map(k => (k === f ? next : k)) });
+    const patch = (p: Partial<typeof f>) => put({ ...f, ...p });
+    return wrap(it.name, <>
+      <div className={it.circle ? 'grid2' : 'grid3'}>
+        <LenField label={it.circle ? '直徑' : it.wLabel ?? '寬'} mm={f.w} min={100} max={10000} onSet={v => put(resizeFurniture(shape.walls, f, it.circle ? { w: v, d: v } : { w: v }))} />
+        {!it.circle && <LenField label="深" mm={f.d} min={100} max={10000} onSet={v => put(resizeFurniture(shape.walls, f, { d: v }))} />}
+        <LenField label={it.hLabel ?? '高'} mm={f.h} min={100} max={5000} onSet={v => patch({ h: v })} />
+      </div>
+      <div className="row turn">
+      {!it.circle && <Field label="角度" suffix="度" value={String(Number(f.rot.toFixed(1)))} parse={s => (s.trim() && Math.abs(Number(s)) <= 360 ? Number(s) : null)} onSet={v => patch({ rot: (v + 360) % 360 })} />}
+      <div className="chips">
+        {!it.circle && <button className="chip" onClick={() => patch({ rot: (f.rot + 90) % 360 })}>轉 90°</button>}
+        {plan.walls.length > 0 && <button className="chip" onClick={() => { const n = againstWall(shape.walls, f); if (n) put(n); }}>背靠牆</button>}
+        {it.handed && <button className="chip" onClick={() => patch({ flip: !f.flip })}>左右對調</button>}
+        <button className="chip" onClick={() => {
+          // 複製品放在右手邊，剛好相鄰
+          const r = f.rot * Math.PI / 180, id = uid();
+          commit({ ...plan, furniture: [...plan.furniture, { ...f, id, x: f.x + Math.cos(r) * f.w, y: f.y + Math.sin(r) * f.w }] });
+          setState({ sel: { type: 'furniture', id } });
+        }}>複製</button>
+      </div></div>
+    </>, () => commit({ ...plan, furniture: plan.furniture.filter(k => k !== f) }));
+  }
+
   if (sel.type === 'beam') {
     const b = plan.beams.find(k => k.id === sel.id);
     if (!b) return null;
@@ -193,6 +222,32 @@ export function Inspector({ fixed, setFixed, turn, setTurn }: {
   };
   return wrap(`空間　${fmtArea(settings.areaBasis === 'net' ? r.net : r.center, settings).join('　')}`,
     <NameField key={r.key + r.name} name={r.name} onSet={rename} />);
+}
+
+const THUMBS = Object.fromEntries(KINDS.map(kind => {
+  const f = { ...CATALOG[kind], kind, x: 0, y: 0, rot: 0 }, m = Math.max(f.w, f.d) / 2 * 1.06;
+  return [kind, <svg key={kind} viewBox={`${-m} ${-m} ${m * 2} ${m * 2}`} aria-hidden="true">
+    {partsOf(f).map((p, i) => <polygon key={i} points={partPolygon(f, p).map(q => `${q.x},${q.y}`).join(' ')} />)}</svg>];
+}));
+
+export function FurnitureLibrary() {
+  const [group, setGroup] = useState(GROUPS[0]);
+  const add = (kind: FurnitureKind) => {
+    const { plan } = getState().project, at = viewCenter();
+    while (plan.furniture.some(k => dist(k, at) < 150)) { at.x += 300; at.y += 300; } // 不要整個疊在前一件上
+    const f = newFurniture(kind, at);
+    commit({ ...plan, furniture: [...plan.furniture, f] });
+    setState({ sel: { type: 'furniture', id: f.id }, tool: 'select' });
+  };
+  return (
+    <section className="sheet" aria-label="傢俱庫">
+      <header><h2>傢俱庫</h2><button className="text" onClick={() => setState({ tool: 'select' })}>完成</button></header>
+      <div className="seg" role="group" aria-label="分類">{GROUPS.map(k => <button key={k} aria-pressed={k === group} onClick={() => setGroup(k)}>{k}</button>)}</div>
+      <div className="lib">
+        {KINDS.filter(k => CATALOG[k].group === group).map(k => <button key={k} onClick={() => add(k)}>{THUMBS[k]}<span>{CATALOG[k].name}</span></button>)}
+      </div>
+    </section>
+  );
 }
 
 function UnderlayPanel({ wrap }: { wrap: (t: string, b: ReactNode, d?: () => void) => ReactNode }) {

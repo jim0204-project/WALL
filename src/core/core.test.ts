@@ -7,6 +7,7 @@ import { computeShape, wallLength } from './shape';
 import { along, placeOpening } from './openings';
 import { addTraced, traceWalls, type Seg } from './trace';
 import { snapOffset, snapPoint } from './snap';
+import { againstWall, CATALOG, furniturePolygon, KINDS, newFurniture, partPolygon, partsOf, resizeFurniture, snapFurniture } from './furniture';
 import { editLen, fmtArea, fmtLen, parseLen } from './units';
 
 const draw = (...segs: [number, number, number, number][]) =>
@@ -178,5 +179,53 @@ describe('底圖轉牆', () => {
       [{ x: 2000, y: 200 }, { x: 2000, y: 3000 }], [{ x: 2100, y: 200 }, { x: 2100, y: 3000 }],
     ]), 3000);
     expect([p.walls.length, p.nodes.length]).toEqual([3, 4]);
+  });
+});
+
+describe('傢俱', () => {
+  it('每一種的零件都在外框內，放大縮小也是', () => {
+    for (const kind of KINDS) for (const k of [0.5, 1, 1.6]) {
+      const f = newFurniture(kind, { x: 0, y: 0 });
+      Object.assign(f, { w: f.w * k, d: f.d * k });
+      const parts = partsOf(f);
+      expect(parts.length, kind).toBeGreaterThan(1);
+      for (const p of parts) for (const q of partPolygon(f, p)) {
+        expect(Math.abs(q.x), kind).toBeLessThanOrEqual(f.w / 2 + 0.01);
+        expect(Math.abs(q.y), kind).toBeLessThanOrEqual(f.d / 2 + 0.01);
+      }
+    }
+  });
+  it('沙發總寬含扶手，改寬度時扶手厚度不變', () => {
+    const xs = (w: number) => {
+      const ps = partsOf({ kind: 'sofa3', w, d: 900, h: 850 });
+      const left = Math.min(...ps.map(p => p.x - p.w / 2)), right = Math.max(...ps.map(p => p.x + p.w / 2));
+      return [right - left, ps.find(p => Math.abs(p.x - p.w / 2 - left) < 0.01)!.w];
+    };
+    expect(xs(2100)).toEqual([2100, 160]);
+    expect(xs(2400)).toEqual([2400, 160]);
+  });
+  it('拖到牆邊會貼齊牆面，兩件相鄰會對齊', () => {
+    const p = room(), walls = computeShape(p).walls;
+    const f = { ...newFurniture('sofa2', { x: 940, y: 560 }) }; // 左牆面 x=75、上牆面 y=75
+    expect(snapFurniture(p, walls, f, 100)).toEqual({ x: 875, y: 515 });
+    expect(snapFurniture(p, walls, { ...f, x: 2000, y: 1500 }, 100)).toEqual({ x: 2000, y: 1500 });
+    const q = { ...p, furniture: [{ ...f, x: 875, y: 515 }] };
+    const n = snapFurniture(q, walls, { ...newFurniture('coffee', { x: 2260, y: 400 }) }, 100);
+    expect(n).toEqual({ x: 2225, y: 375 });
+  });
+  it('改尺寸時貼牆的一側不動', () => {
+    const walls = computeShape(room()).walls, f = { ...newFurniture('sofa2', { x: 875, y: 515 }) };
+    expect(resizeFurniture(walls, f, { w: 2000 })).toMatchObject({ w: 2000, x: 1075, y: 515 });
+    expect(resizeFurniture(walls, f, { d: 1000 })).toMatchObject({ d: 1000, x: 875, y: 575 });
+    expect(resizeFurniture(walls, { ...f, x: 2000, y: 1500 }, { w: 2000 })).toMatchObject({ x: 2000, y: 1500 });
+  });
+  it('背靠牆：轉向並貼住最近的牆，斜牆也可以', () => {
+    const f = againstWall(computeShape(room()).walls, newFurniture('bed2', { x: 3000, y: 1500 }))!;
+    expect([f.rot, Math.round(f.x), Math.round(f.y)]).toEqual([90, 3925 - CATALOG.bed2.d / 2, 1500]);
+    const g = againstWall(computeShape(draw([0, 0, 3000, 3000])).walls, newFurniture('desk', { x: 2000, y: 1000 }))!;
+    expect(g.rot).toBeCloseTo(225);
+    const c = furniturePolygon(g), off = (q: Pt) => Math.abs(q.x - q.y) / Math.SQRT2;
+    expect(off(c[0])).toBeCloseTo(75);
+    expect(off(c[1])).toBeCloseTo(75);
   });
 });

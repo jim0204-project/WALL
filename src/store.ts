@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from 'react';
 import { defaultSettings, emptyPlan, type Plan, type Project, type Pt, type Settings } from './core/types';
 import { planarize, uid } from './core/geometry';
+import { itemOf } from './core/furniture';
 import type { UnderData } from './core/trace';
 
-export type Tool = 'select' | 'wall' | 'opening' | 'column' | 'beam' | 'dim';
-export type Selection = { type: 'opening' | 'wall' | 'node' | 'column' | 'beam' | 'dim' | 'room' | 'underlay'; id: string } | null;
+export type Tool = 'select' | 'wall' | 'opening' | 'column' | 'beam' | 'furniture' | 'dim';
+export type Selection = { type: 'opening' | 'wall' | 'node' | 'column' | 'beam' | 'furniture' | 'dim' | 'room' | 'underlay'; id: string } | null;
 export interface ProjectInfo { id: string; name: string; updatedAt: number }
 
 export interface State {
@@ -160,6 +161,7 @@ export function importProject(text: string) {
     dims: list(r.dims).filter(d => pt(d?.p1) && pt(d?.p2)),
     underlay: pt(r.underlay) && num(r.underlay.scale, r.underlay.rot, r.underlay.opacity) ? r.underlay : undefined,
     openings: list(r.openings).filter(o => typeof o?.wall === 'string' && (o.kind === 'door' || o.kind === 'window') && num(o.t, o.width, o.height, o.sill, o.flip)),
+    furniture: list(r.furniture).filter(f => typeof f?.id === 'string' && itemOf(String(f.kind)) && pt(f) && num(f.w, f.d, f.h, f.rot) && Math.min(f.w, f.d, f.h) > 0),
     labels: list(r.labels).filter(l => pt(l) && typeof l.name === 'string'),
   });
   setState({ ...fresh, tool: 'select' });

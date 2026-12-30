@@ -6,6 +6,7 @@ import {
 import { inside, wallLength } from './core/shape';
 import { placeOpening, wallUnder } from './core/openings';
 import { addTraced, nearestVertex, segmentsIn, traceWalls } from './core/trace';
+import { furniturePolygon, itemOf, snapFurniture } from './core/furniture';
 import { loadUnder } from './files';
 import { snapOffset, snapPoint, type Snap } from './core/snap';
 import { fmtLen, UNIT_NAME } from './core/units';
@@ -24,6 +25,9 @@ type Act =
 
 const SLOP = 7;
 
+/** 目前畫面中央（避開下方面板）對應的平面位置，新傢俱放在這裡 */
+export let viewCenter = (): Pt => ({ x: 0, y: 0 });
+
 export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string; fitKey: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const view = useRef<View>({ x: -800, y: -1200, s: 0.07 });
@@ -33,6 +37,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
   const finger = useRef<Pt | null>(null);
   const pointers = useRef(new Map<string, Pt>());
   const frame = useRef(0);
+  const fitted = useRef(false);
   const [readout, setReadout] = useState('');
   const { project: proj, settings, sel, chain, tool, under, mode, calib } = useStore(s => s);
   const extra = useRef({ fixed, turn });
@@ -41,7 +46,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
   const paint = () => {
     frame.current = 0;
     const el = canvas.current;
-    if (!el) return;
+    if (!el?.clientWidth || !el.clientHeight) return;
     const st = getState(), r = window.devicePixelRatio || 1, W = el.clientWidth, H = el.clientHeight;
     if (el.width !== Math.round(W * r) || el.height !== Math.round(H * r)) { el.width = Math.round(W * r); el.height = Math.round(H * r); }
     const g = el.getContext('2d')!;
@@ -75,18 +80,23 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
   const fit = () => {
     const el = canvas.current!, b = bounds(getState().project.plan, getState().under);
     const W = el.clientWidth, H = el.clientHeight;
+    fitted.current = W > 0 && H > 0; // 畫面還沒有大小時先不算，等 ResizeObserver 再來一次
+    if (!fitted.current) return;
     if (!b) { view.current = { s: 0.07, x: -W * 0.15 / 0.07, y: -H * 0.25 / 0.07 }; redraw(); return; }
     const top = 96, bottom = 130, side = 48;
-    const s = Math.min(0.5, (W - side * 2) / Math.max(1, b[2] - b[0]), (H - top - bottom) / Math.max(1, b[3] - b[1]));
+    const s = Math.max(0.004, Math.min(0.5, (W - side * 2) / Math.max(1, b[2] - b[0]), (H - top - bottom) / Math.max(1, b[3] - b[1])));
     view.current = { s, x: (b[0] + b[2]) / 2 - W / 2 / s, y: (b[1] + b[3]) / 2 - (top + (H - top - bottom) / 2) / s };
     redraw();
   };
 
   useEffect(redraw, [proj, settings, sel, chain, tool, fixed, turn, under, mode, calib]);
   useEffect(fit, [proj.id, fitKey, !!under]);
+  useEffect(() => {
+    viewCenter = () => { const el = canvas.current!; return toWorld(view.current, { x: el.clientWidth / 2, y: el.clientHeight * 0.4 }); };
+  }, []);
   useEffect(() => { loadUnder(); }, [proj.id, proj.plan.underlay?.name]);
   useEffect(() => {
-    const ro = new ResizeObserver(redraw);
+    const ro = new ResizeObserver(() => { if (fitted.current) redraw(); else fit(); });
     ro.observe(canvas.current!);
     // React 的 onWheel 是被動監聽，擋不住瀏覽器縮放，所以自己掛
     const wheel = (e: WheelEvent) => {
@@ -141,6 +151,11 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
     const n = plan.nodes.filter(m => near(m, touch ? 17 : 10)).sort((a, b) => dist(a, w) - dist(b, w))[0];
     if (n) return { sel: { type: 'node', id: n.id } };
     for (const d of plan.dims) if (project(w, d.p1, d.p2).d <= pad) return { sel: { type: 'dim', id: d.id } };
+    // 疊在一起時（椅子在桌下）優先選目前選取的，再來是較小的
+    const mine = (id: string) => cur?.type === 'furniture' && cur.id === id;
+    const f = plan.furniture.filter(m => inside(w, furniturePolygon(m)) || near(m, touch ? 14 : 8))
+      .sort((a, b) => +mine(b.id) - +mine(a.id) || a.w * a.d - b.w * b.d)[0];
+    if (f) return { sel: { type: 'furniture', id: f.id } };
     const k = plan.walls.map(m => ({ m, d: project(w, pos.get(m.a)!, pos.get(m.b)!).d - m.thickness / 2 }))
       .filter(e => e.d <= pad).sort((a, b) => a.d - b.d)[0];
     if (k) return { sel: { type: 'wall', id: k.m.id } };
@@ -187,7 +202,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
       return;
     }
     if (st.tool === 'opening') { act.current = { kind: 'pan', last: p, start: p, hit: null, moved: false }; return; }
-    if (st.tool === 'select') {
+    if (st.tool === 'select' || st.tool === 'furniture') {
       const h = hitTest(p, touch);
       if (h.sel && h.sel.type !== 'room' && h.sel.type !== 'dim') act.current = { kind: 'drag', start: p, world: w, hit: h.sel, end: h.end, base: plan, moved: false };
       else act.current = { kind: 'pan', last: p, start: p, hit: h.sel, moved: false };
@@ -208,7 +223,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
     const id = String(e.pointerId), p = local(e), touch = e.pointerType !== 'mouse';
     const st = getState(), a = act.current;
     if (!pointers.current.has(id)) {
-      if (st.tool !== 'select' && st.tool !== 'opening' && !st.mode && !touch) {
+      if (st.tool !== 'select' && st.tool !== 'opening' && st.tool !== 'furniture' && !st.mode && !touch) {
         snap.current = snapTo(st.project.plan, toWorld(view.current, p), tolOf(false), st.tool === 'wall' && st.chain ? st.chain : undefined);
         redraw();
       }
@@ -292,6 +307,11 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
       const s = snapPoint(rest, { x: c.x + d.x, y: c.y + d.y }, { tol, settings: set });
       snap.current = s;
       live.current = { ...base, columns: base.columns.map(m => (m === c ? { ...c, x: s.x, y: s.y } : m)) };
+    } else if (hit.type === 'furniture') {
+      const f = base.furniture.find(m => m.id === hit.id)!;
+      const at = snapFurniture(base, shapeOf(base, set.areaBasis).walls, { ...f, x: f.x + d.x, y: f.y + d.y }, tol);
+      live.current = { ...base, furniture: base.furniture.map(m => (m === f ? { ...f, ...at } : m)) };
+      setReadout(itemOf(f.kind)?.name ?? '');
     } else if (hit.type === 'beam') {
       const b = base.beams.find(m => m.id === hit.id)!;
       let next = b;

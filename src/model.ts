@@ -3,6 +3,7 @@ import type { Plan, Pt } from './core/types';
 import type { UnderData } from './core/trace';
 import { computeShape, polygonOf, type WallShape } from './core/shape';
 import { along, placeOpening, type Placed } from './core/openings';
+import { partPolygon, partsOf, type Mat } from './core/furniture';
 import { beamPolygon, bounds, columnPolygon } from './render';
 import { guessScale } from './importer';
 
@@ -38,6 +39,10 @@ export function wallPieces(w: WallShape, placed: Placed[]): { ps: Pt[]; bottom: 
   return out;
 }
 
+const MATS: Record<Exclude<Mat, 'glass'>, string> = {
+  fabric: '#7f95a8', cushion: '#a9bac7', linen: '#f3eee4', wood: '#a87b4f', dark: '#33373d', white: '#fbfbf9', metal: '#b9bfc6', water: '#a8d3e6', green: '#5c9156',
+};
+
 export function buildPlan(plan: Plan): Built {
   const shape = computeShape(plan), group = new THREE.Group();
   const make = (color: string) => new THREE.MeshStandardMaterial({ color, roughness: 0.9, side: THREE.DoubleSide });
@@ -69,10 +74,16 @@ export function buildPlan(plan: Plan): Built {
   }
   for (const b of plan.beams) { add('beam', prism(beamPolygon(b), b.bottom, b.depth), beam); top = Math.max(top, b.bottom + b.depth); }
   for (const r of shape.rooms) add('floor', prism(r.points, -100, 100), floor);
+  const mats = {} as Record<keyof typeof MATS, THREE.Material>;
+  for (const k of Object.keys(MATS) as (keyof typeof MATS)[]) mats[k] = make(MATS[k]);
+  for (const f of plan.furniture) for (const p of partsOf(f)) {
+    add('furniture', prism(partPolygon(f, p), p.z, p.h), p.mat === 'glass' ? glass : mats[p.mat]);
+    top = Math.max(top, p.z + p.h);
+  }
   const b = bounds(plan)!, room = [...shape.rooms].sort((p, q) => q.net - p.net)[0];
   const cx = (b[0] + b[2]) / 2000, cz = (b[1] + b[3]) / 2000;
   return {
-    group, clip: [wall, column, beam, glass], walls: [wall], top: top / 1000, cx, cz, size: Math.max(3, Math.hypot(b[2] - b[0], b[3] - b[1]) / 1000),
+    group, clip: [wall, column, beam, glass, ...Object.values(mats)], walls: [wall], top: top / 1000, cx, cz, size: Math.max(3, Math.hypot(b[2] - b[0], b[3] - b[1]) / 1000),
     inside: room ? { x: room.at.x / 1000, y: room.at.y / 1000 } : { x: cx, y: cz }, imported: false,
   };
 }

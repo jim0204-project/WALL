@@ -4,6 +4,7 @@ import { computeShape, inside, polygonOf, wallLength, type Shape } from './core/
 import { fmtArea, fmtLen } from './core/units';
 import { along, placeOpening } from './core/openings';
 import { underToWorld, type UnderData } from './core/trace';
+import { furniturePolygon, itemOf, partPolygon, partsOf } from './core/furniture';
 import type { Snap } from './core/snap';
 import type { Selection } from './store';
 
@@ -11,7 +12,7 @@ export interface View { x: number; y: number; s: number }
 export const toScreen = (v: View, p: Pt): Pt => ({ x: (p.x - v.x) * v.s, y: (p.y - v.y) * v.s });
 export const toWorld = (v: View, p: Pt): Pt => ({ x: p.x / v.s + v.x, y: p.y / v.s + v.y });
 
-export const COLOR = { paper: '#0640a7', wall: '#ffffff', accent: '#ffc83d', beam: '#8fd3ff', dim: '#ffe9a8', column: '#c9dcff' };
+export const COLOR = { paper: '#0640a7', wall: '#ffffff', accent: '#ffc83d', beam: '#8fd3ff', dim: '#ffe9a8', column: '#c9dcff', furniture: '#b8e6d2' };
 const FONT = '"PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif';
 
 const cache = new WeakMap<Plan, Partial<Record<AreaBasis, Shape>>>();
@@ -125,6 +126,15 @@ export function drawScene(g: CanvasRenderingContext2D, v: View, W: number, H: nu
     g.fill();
   }
 
+  // 大件先畫，椅子塞在桌下時才看得到
+  for (const f of [...plan.furniture].sort((a, b) => b.w * b.d - a.w * a.d)) {
+    const on = o.sel?.type === 'furniture' && o.sel.id === f.id, fine = Math.max(f.w, f.d) * v.s > 26;
+    g.strokeStyle = on ? COLOR.accent : COLOR.furniture;
+    g.lineWidth = on ? 2 : 1.1;
+    g.fillStyle = on ? '#3f5f8c' : '#174fae';
+    for (const ps of fine ? partsOf(f).map(p => partPolygon(f, p)) : [furniturePolygon(f)]) { path(ps); g.fill(); g.stroke(); }
+  }
+
   // 牆：先描邊再填色，讓相鄰牆段之間沒有接縫
   g.lineJoin = 'round';
   for (const pass of [0, 1]) {
@@ -233,6 +243,10 @@ export function drawScene(g: CanvasRenderingContext2D, v: View, W: number, H: nu
       const q = S(c);
       if (v.s > 0.03) text(size, q.x, q.y + (Math.max(c.w, c.d) / 2) * v.s + 11, 11, COLOR.column);
     }
+    for (const f of plan.furniture) {
+      const it = itemOf(f.kind), q = S(f);
+      if (it?.tag && f.w * v.s > it.name.length * 11 + 6 && f.d * v.s > 14) text(it.name, q.x, q.y, 11, COLOR.furniture);
+    }
     for (const b of plan.beams) {
       const p = S(b.p1), q = S(b.p2), m = lerp(p, q, 0.5);
       if (dist(p, q) > 80) text(`樑 ${fmtLen(b.width, set)}×${fmtLen(b.depth, set)}`, m.x, m.y, 11, COLOR.beam, 500, upright(p, q));
@@ -305,7 +319,7 @@ export function drawScene(g: CanvasRenderingContext2D, v: View, W: number, H: nu
 }
 
 export function bounds(plan: Plan, under?: UnderData | null): [number, number, number, number] | null {
-  const ps = [...plan.nodes, ...plan.columns.flatMap(columnPolygon), ...plan.beams.flatMap(b => [b.p1, b.p2]), ...plan.dims.flatMap(d => [d.p1, d.p2]),
+  const ps = [...plan.nodes, ...plan.columns.flatMap(columnPolygon), ...plan.furniture.flatMap(furniturePolygon), ...plan.beams.flatMap(b => [b.p1, b.p2]), ...plan.dims.flatMap(d => [d.p1, d.p2]),
     ...(under && plan.underlay && !plan.underlay.hidden ? [[0, 0], [under.w, 0], [under.w, under.h], [0, under.h]].map(([x, y]) => underToWorld(plan.underlay!, x, y)) : [])];
   if (!ps.length) return null;
   const xs = ps.map(p => p.x), ys = ps.map(p => p.y);
