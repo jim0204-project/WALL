@@ -1,0 +1,332 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { LengthUnit, Settings } from './core/types';
+import { angleBetween, deleteWall, dist, nodeMap, otherEnd, setAngle, stretchWall, sub, uid, wallsAt } from './core/geometry';
+import { removeUnder, safeName, saveFile } from './files';
+import { BackupPanel, Snapshots, SyncPanel } from './SyncPanel';
+import { wallLength } from './core/shape';
+import { editLen, fmtArea, fmtLen, parseLen, UNIT_NAME } from './core/units';
+import { shapeOf } from './render';
+import {
+  commit, deleteProject, exportText, getState, importProject, newProject, openProject, renameProject, setState, updateSettings, useStore,
+} from './store';
+
+/** 數字欄位：按完成或離開時套用；看不懂或超出範圍就還原 */
+function Field({ label, value, suffix, parse, onSet }: {
+  label: string; value: string; suffix: string; parse: (s: string) => number | null; onSet: (v: number) => void;
+}) {
+  const [text, setText] = useState(value);
+  const [bad, setBad] = useState(false);
+  useEffect(() => { setText(value); setBad(false); }, [value]);
+  const apply = () => {
+    if (text === value) return;
+    const v = parse(text);
+    if (v === null) { setBad(true); setText(value); return; }
+    setBad(false);
+    onSet(v);
+  };
+  return (
+    <label className={bad ? 'field bad' : 'field'}>
+      <span>{label}</span>
+      <span className="box">
+        <input inputMode="decimal" enterKeyHint="done" value={text} onChange={e => setText(e.target.value)} onFocus={e => e.target.select()}
+          onBlur={apply} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); e.stopPropagation(); }} />
+        <em>{suffix}</em>
+      </span>
+    </label>
+  );
+}
+
+export function LenField({ label, mm, onSet, min = 1, max = 1e6 }: { label: string; mm: number; onSet: (v: number) => void; min?: number; max?: number }) {
+  const u = useStore(s => s.settings.lengthUnit);
+  return <Field label={label} value={editLen(mm, u)} suffix={UNIT_NAME[u]} onSet={onSet}
+    parse={s => { const v = parseLen(s, u); return v !== null && v >= min && v <= max ? v : null; }} />;
+}
+
+function Seg<T extends string | number>({ label, value, options, onSet }: { label: string; value: T; options: [T, string][]; onSet: (v: T) => void }) {
+  return (
+    <div className="field">
+      <span>{label}</span>
+      <div className="seg" role="group" aria-label={label}>
+        {options.map(([v, t]) => <button key={v} aria-pressed={v === value} onClick={() => onSet(v)}>{t}</button>)}
+      </div>
+    </div>
+  );
+}
+
+const DIRS = ['右', '右下', '下', '左下', '左', '左上', '上', '右上'];
+const dirName = (dx: number, dy: number) => DIRS[(Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) + 8) % 8];
+
+export function Inspector({ fixed, setFixed, turn, setTurn }: {
+  fixed?: string; setFixed: (id: string) => void; turn?: string; setTurn: (id?: string) => void;
+}) {
+  const { project: { plan }, settings, sel, detach, tool } = useStore(s => s);
+  if (!sel) return null;
+  const close = () => setState({ sel: null, detach: false });
+  const wrap = (title: string, body: ReactNode, onDelete?: () => void) => (
+    <section className="sheet" aria-label={title}>
+      <header>
+        <h2>{title}</h2>
+        {onDelete && <button className="text danger" onClick={() => { onDelete(); close(); }}>刪除</button>}
+        <button className="text" onClick={close}>完成</button>
+      </header>
+      {body}
+    </section>
+  );
+  const shape = shapeOf(plan, settings.areaBasis), pos = nodeMap(plan);
+
+  if (sel.type === 'wall') {
+    const s = shape.walls.find(w => w.wall.id === sel.id);
+    if (!s) return null;
+    const w = s.wall, len = wallLength(s, settings.lengthBasis);
+    const patch = (p: Partial<typeof w>) => commit({ ...plan, walls: plan.walls.map(k => (k.id === w.id ? { ...k, ...p } : k)) });
+    const flat = Math.abs(s.b.x - s.a.x) >= Math.abs(s.b.y - s.a.y);
+    const first = flat ? (s.a.x <= s.b.x ? w.a : w.b) : (s.a.y <= s.b.y ? w.a : w.b);
+    const fix = fixed === w.a || fixed === w.b ? fixed : first;
+    const joined = [w.a, w.b].some(id => wallsAt(plan, id).length > 1);
+    const basis = { net: '淨', center: '牆心', outer: '外緣' }[settings.lengthBasis];
+    return wrap('牆', <>
+      <div className="grid3">
+        <LenField label={`長度（${basis}）`} mm={len} onSet={v => commit(stretchWall(plan, w.id, fix, v - len))} />
+        <LenField label="厚度" mm={w.thickness} min={10} max={2000} onSet={v => patch({ thickness: v })} />
+        <LenField label="高度" mm={w.height} min={10} max={50000} onSet={v => patch({ height: v })} />
+      </div>
+      {tool === 'select' && <div className="row">
+        <Seg label="改長度時不動的一端" value={fix} onSet={setFixed}
+          options={[[first, flat ? '左端' : '上端'], [otherEnd(w, first), flat ? '右端' : '下端']]} />
+        {joined && <button className="chip" aria-pressed={detach} onClick={() => setState({ detach: !detach, tool: 'select' })}>拆開端點</button>}
+      </div>}
+      {detach && <p className="note">拖動黃色端點，把這道牆從接點拉開。</p>}
+    </>, () => commit(deleteWall(plan, w.id)));
+  }
+
+  if (sel.type === 'node') {
+    const n = pos.get(sel.id);
+    if (!n) return null;
+    const list = shape.corners.filter(c => c.node === n.id);
+    const name = (id: string) => { const o = pos.get(otherEnd(plan.walls.find(w => w.id === id)!, n.id))!; const d = sub(o, n); return `${dirName(d.x, d.y)}側牆`; };
+    return wrap('接點', list.length ? <>{list.map(c => {
+      const t = turn === c.w1 ? c.w1 : c.w2;
+      const f = t === c.w1 ? c.w2 : c.w1;
+      return (
+        <div className="row" key={c.w1 + c.w2}>
+          <Field label="夾角" suffix="度" value={String(Number(angleBetween(plan, n.id, c.w1, c.w2).toFixed(2)))}
+            parse={s => { const v = Number(s); return s.trim() && v >= 1 && v <= 180 ? v : null; }}
+            onSet={v => commit(setAngle(plan, n.id, f, t, v))} />
+          <Seg label="轉動哪一道" value={t} onSet={setTurn} options={[[c.w1, name(c.w1)], [c.w2, name(c.w2)]]} />
+        </div>
+      );
+    })}</> : <p className="note">拖動這個端點可以接到別的牆，或改變牆的長度與方向。</p>);
+  }
+
+  if (sel.type === 'opening') {
+    const o = plan.openings.find(k => k.id === sel.id);
+    if (!o) return null;
+    const patch = (p: Partial<typeof o>) => {
+      const next = { ...o, ...p };
+      commit({ ...plan, openings: plan.openings.map(k => (k === o ? next : k)) });
+      if (next.kind === 'door') updateSettings({ door: { width: next.width, height: next.height } });
+      else updateSettings({ window: { width: next.width, height: next.height, sill: next.sill } });
+    };
+    return wrap(o.kind === 'door' ? '門' : '窗', <>
+      <div className="grid3">
+        <LenField label="寬" mm={o.width} max={20000} onSet={v => patch({ width: v })} />
+        <LenField label="高" mm={o.height} max={20000} onSet={v => patch({ height: v })} />
+        {o.kind === 'window' && <LenField label="窗台高" mm={o.sill} min={0} max={20000} onSet={v => patch({ sill: v })} />}
+      </div>
+      <div className="row">
+        <Seg label="種類" value={o.kind} options={[['door', '門'], ['window', '窗']]} onSet={v => patch({ kind: v, ...(v === 'door' ? { sill: 0, ...settings.door } : settings.window) })} />
+        {o.kind === 'door' && <button className="chip" onClick={() => patch({ flip: (o.flip + 1) % 4 })}>換開向</button>}
+      </div>
+    </>, () => commit({ ...plan, openings: plan.openings.filter(k => k !== o) }));
+  }
+
+  if (sel.type === 'underlay') return <UnderlayPanel wrap={wrap} />;
+
+  if (sel.type === 'column') {
+    const c = plan.columns.find(k => k.id === sel.id);
+    if (!c) return null;
+    const patch = (p: Partial<typeof c>) => {
+      const next = { ...c, ...p };
+      commit({ ...plan, columns: plan.columns.map(k => (k === c ? next : k)) });
+      updateSettings({ column: { shape: next.shape, w: next.w, d: next.d, height: next.height } });
+    };
+    const round = c.shape === 'round';
+    return wrap('柱', <>
+      <div className="grid3">
+        <LenField label={round ? '直徑' : '寬'} mm={c.w} max={10000} onSet={v => patch(round ? { w: v, d: v } : { w: v })} />
+        {!round && <LenField label="深" mm={c.d} max={10000} onSet={v => patch({ d: v })} />}
+        <LenField label="高度" mm={c.height} max={50000} onSet={v => patch({ height: v })} />
+      </div>
+      <div className="row">
+        <Seg label="斷面" value={c.shape} options={[['rect', '矩形'], ['round', '圓形']]} onSet={v => patch(v === 'round' ? { shape: v, d: c.w } : { shape: v })} />
+        {!round && <Field label="旋轉" suffix="度" value={String(c.rot)} parse={s => (s.trim() && Math.abs(Number(s)) <= 360 ? Number(s) : null)} onSet={v => patch({ rot: v })} />}
+      </div>
+    </>, () => commit({ ...plan, columns: plan.columns.filter(k => k !== c) }));
+  }
+
+  if (sel.type === 'beam') {
+    const b = plan.beams.find(k => k.id === sel.id);
+    if (!b) return null;
+    const patch = (p: Partial<typeof b>) => {
+      const next = { ...b, ...p };
+      commit({ ...plan, beams: plan.beams.map(k => (k === b ? next : k)) });
+      updateSettings({ beam: { width: next.width, depth: next.depth, bottom: next.bottom } });
+    };
+    return wrap(`樑　長 ${fmtLen(dist(b.p1, b.p2), settings, true)}`, <div className="grid3">
+      <LenField label="樑寬" mm={b.width} max={5000} onSet={v => patch({ width: v })} />
+      <LenField label="樑深" mm={b.depth} max={5000} onSet={v => patch({ depth: v })} />
+      <LenField label="樑下淨高" mm={b.bottom} min={0} max={50000} onSet={v => patch({ bottom: v })} />
+    </div>, () => commit({ ...plan, beams: plan.beams.filter(k => k !== b) }));
+  }
+
+  if (sel.type === 'dim') {
+    const d = plan.dims.find(k => k.id === sel.id);
+    return d ? wrap(`標註　${fmtLen(dist(d.p1, d.p2), settings, true)}`, null, () => commit({ ...plan, dims: plan.dims.filter(k => k !== d) })) : null;
+  }
+
+  const r = shape.rooms.find(k => k.key === sel.id);
+  if (!r) return null;
+  const rename = (name: string) => {
+    if (name === r.name) return;
+    const labels = plan.labels.filter(l => l.id !== r.labelId);
+    commit({ ...plan, labels: name ? [...labels, { id: uid(), x: r.at.x, y: r.at.y, name }] : labels });
+  };
+  return wrap(`空間　${fmtArea(settings.areaBasis === 'net' ? r.net : r.center, settings).join('　')}`,
+    <NameField key={r.key + r.name} name={r.name} onSet={rename} />);
+}
+
+function UnderlayPanel({ wrap }: { wrap: (t: string, b: ReactNode, d?: () => void) => ReactNode }) {
+  const { project: { plan }, under, mode, calib, settings } = useStore(s => s);
+  const u = plan.underlay;
+  if (!u) return null;
+  const patch = (p: Partial<typeof u>) => commit({ ...plan, underlay: { ...u, ...p } });
+  const pick = (m: typeof mode) => setState({ mode: mode === m ? null : m, calib: null, notice: '' });
+  if (calib) {
+    const now = dist(calib.from, calib.to);
+    return wrap('校正底圖比例', <>
+      <LenField label="這段線的實際長度" mm={now} onSet={v => {
+        // 以線的起點為中心縮放，起點留在原位
+        const k = v / now, c = calib.from;
+        commit({ ...plan, underlay: { ...u, scale: u.scale * k, x: c.x + (u.x - c.x) * k, y: c.y + (u.y - c.y) * k } });
+        setState({ calib: null, mode: null, notice: '底圖比例已校正。' });
+      }} />
+      <div className="chips"><button className="chip" onClick={() => setState({ calib: null, mode: null })}>取消校正</button></div>
+    </>);
+  }
+  const units: [number, string][] = [[1, '公釐'], [10, '公分'], [1000, '公尺'], [25.4, '英吋']];
+  const off = u.off ?? [];
+  return wrap('底圖', under ? <>
+    <p className="note">{u.name}　寬 {fmtLen(under.w * u.scale, settings, true)}</p>
+    <div className="chips">
+      <button className="chip" aria-pressed={mode === 'box'} onClick={() => pick('box')}>框選轉成牆</button>
+      <button className="chip" aria-pressed={mode === 'calib'} onClick={() => pick('calib')}>校正比例</button>
+      <button className="chip" aria-pressed={mode === 'move'} onClick={() => pick('move')}>移動</button>
+      <button className="chip" onClick={() => patch({ rot: (u.rot + 90) % 360 })}>轉 90°</button>
+      <button className="chip" onClick={() => patch({ hidden: !u.hidden })}>{u.hidden ? '顯示' : '隱藏'}</button>
+    </div>
+    {!mode && <Seg label="圖面單位（尺寸不對時更換）" value={units.find(k => Math.abs(k[0] - u.scale) < 1e-6)?.[0] ?? 0} options={units} onSet={v => patch({ scale: v })} />}
+    {!mode && under.layers.length > 1 && <details><summary>圖層（{under.layers.length - off.length}／{under.layers.length} 顯示）</summary>
+      <div className="chips layers">{under.layers.map(l => <button key={l} className="chip" aria-pressed={!off.includes(l)} onClick={() => patch({ off: off.includes(l) ? off.filter(k => k !== l) : [...off, l] })}>{l}</button>)}</div></details>}
+  </> : <p className="note">底圖「{u.name}」只存在匯入它的那台裝置。要在這台看，請重新匯入同一個檔案，位置與比例會自動沿用。</p>, removeUnder);
+}
+
+function NameField({ name, onSet }: { name: string; onSet: (s: string) => void }) {
+  const [t, setT] = useState(name);
+  return <>
+    <label className="field"><span>名稱</span><span className="box">
+      <input value={t} maxLength={20} placeholder="例如：主臥" enterKeyHint="done" onChange={e => setT(e.target.value)} onBlur={() => onSet(t.trim())}
+        onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur(); e.stopPropagation(); }} /></span></label>
+    <div className="chips">{['客廳', '餐廳', '廚房', '主臥', '次臥', '浴室', '陽台'].map(s => <button key={s} className="chip" onClick={() => onSet(s)}>{s}</button>)}</div>
+  </>;
+}
+
+export function Page({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <div className="page" role="dialog" aria-label={title}>
+      <header><h1>{title}</h1><button className="text" onClick={onClose}>完成</button></header>
+      <div className="scroll">{children}</div>
+    </div>
+  );
+}
+
+export function SettingsPage({ onClose }: { onClose: () => void }) {
+  const s = useStore(k => k.settings), set = (p: Partial<Settings>) => updateSettings(p);
+  const unitChange = (u: LengthUnit) => set({ lengthUnit: u, lengthDecimals: { mm: 0, cm: 1, m: 2, chi: 2 }[u] });
+  const onoff: [number, string][] = [[1, '顯示'], [0, '隱藏']];
+  return (
+    <Page title="設定" onClose={onClose}>
+      <h3>單位</h3>
+      <Seg label="長度" value={s.lengthUnit} onSet={unitChange} options={[['cm', '公分'], ['m', '公尺'], ['chi', '台尺'], ['mm', '公釐']]} />
+      <Seg label="面積" value={s.areaUnit} onSet={v => set({ areaUnit: v })} options={[['m2', '平方公尺'], ['ping', '坪'], ['both', '並列']]} />
+      <Seg label="長度小數位數" value={s.lengthDecimals} onSet={v => set({ lengthDecimals: v })} options={[[0, '0'], [1, '1'], [2, '2'], [3, '3']]} />
+      <Seg label="面積小數位數" value={s.areaDecimals} onSet={v => set({ areaDecimals: v })} options={[[0, '0'], [1, '1'], [2, '2'], [3, '3']]} />
+      <h3>量測基準</h3>
+      <Seg label="牆長" value={s.lengthBasis} onSet={v => set({ lengthBasis: v })} options={[['net', '淨尺寸'], ['center', '牆心'], ['outer', '外緣']]} />
+      <Seg label="面積" value={s.areaBasis} onSet={v => set({ areaBasis: v })} options={[['net', '淨面積'], ['center', '牆心面積']]} />
+      <h3>新畫的牆</h3>
+      <div className="grid2">
+        <LenField label="厚度" mm={s.wallThickness} min={10} max={2000} onSet={v => set({ wallThickness: v })} />
+        <LenField label="高度" mm={s.wallHeight} min={10} max={50000} onSet={v => set({ wallHeight: v })} />
+      </div>
+      <BackupPanel />
+      <h3>吸附與顯示</h3>
+      <Seg label="角度吸附" value={s.angleStep} onSet={v => set({ angleStep: v })} options={[[0, '關閉'], [5, '5°'], [15, '15°'], [45, '45°'], [90, '90°']]} />
+      <div className="grid2"><LenField label="格線間距" mm={s.grid} min={1} max={10000} onSet={v => set({ grid: v })} /></div>
+      <Seg label="格線" value={+s.showGrid} onSet={v => set({ showGrid: !!v })} options={onoff} />
+      <Seg label="牆長標註" value={+s.showDims} onSet={v => set({ showDims: !!v })} options={onoff} />
+      <Seg label="非直角的角度" value={+s.showAngles} onSet={v => set({ showAngles: !!v })} options={onoff} />
+    </Page>
+  );
+}
+
+const exportFile = () => { const p = getState().project; return saveFile(new File([exportText(p)], `${safeName(p.name)}.wall`, { type: 'application/json' })); };
+
+export function ProjectsPage({ onClose, onImport }: { onClose: () => void; onImport: (f: File) => void }) {
+  const { project, projects, settings } = useStore(s => s);
+  const [name, setName] = useState(project.name);
+  const [ask, setAsk] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const input = useRef<HTMLInputElement>(null), cad = useRef<HTMLInputElement>(null);
+  useEffect(() => setName(project.name), [project.id, project.name]);
+  const rooms = shapeOf(project.plan, settings.areaBasis).rooms;
+  const total = rooms.reduce((s, r) => s + (settings.areaBasis === 'net' ? r.net : r.center), 0);
+  return (
+    <Page title="專案" onClose={onClose}>
+      <label className="field"><span>目前的平面圖</span><span className="box">
+        <input value={name} maxLength={40} onChange={e => setName(e.target.value)} onKeyDown={e => e.stopPropagation()}
+          onBlur={() => { const n = name.trim(); if (n && n !== project.name) renameProject(n); else setName(project.name); }} /></span></label>
+      <p className="note">{rooms.length} 個空間，合計 {fmtArea(total, settings).join('，')}</p>
+      <div className="chips">
+        <button className="chip" onClick={() => cad.current!.click()}>匯入 CAD 或 3D 檔</button>
+        <button className="chip" onClick={exportFile}>輸出專案檔</button>
+        <button className="chip" onClick={() => input.current!.click()}>開啟專案檔</button>
+        <button className="chip" onClick={() => { newProject(); onClose(); }}>新增平面圖</button>
+      </div>
+      <input ref={cad} type="file" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onImport(f); }} />
+      <p className="note">可開 DXF、DWG、SKP、GLB、OBJ、STL、DAE。匯入的檔案只留在這台裝置。輸出時在系統畫面選 iCloud 雲碟或 Google 雲端硬碟。</p>
+      <input ref={input} type="file" hidden onChange={async e => {
+        const f = e.target.files?.[0];
+        e.target.value = '';
+        if (!f) return;
+        try { importProject(await f.text()); onClose(); } catch { setError('這個檔案打不開。請選擇由 W.A.L.L. 輸出的 .wall 檔。'); }
+      }} />
+      {error && <p className="note bad" role="alert">{error}</p>}
+      <SyncPanel />
+      <h3>平面圖</h3>
+      <ul className="list">
+        {projects.map(p => (
+          <li key={p.id}>
+            <button className="open" onClick={() => { openProject(p.id); onClose(); }}>
+              <b>{p.name}</b><small>{new Date(p.updatedAt).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' })}</small>
+            </button>
+            {ask === p.id
+              ? <><button className="text danger" onClick={() => { deleteProject(p.id); setAsk(null); }}>確定刪除</button><button className="text" onClick={() => setAsk(null)}>取消</button></>
+              : <button className="text danger" onClick={() => setAsk(p.id)}>刪除</button>}
+          </li>
+        ))}
+        {!projects.length && <li className="note">畫下第一道牆後會自動存檔。</li>}
+      </ul>
+      <Snapshots />
+    </Page>
+  );
+}

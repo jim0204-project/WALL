@@ -1,0 +1,132 @@
+// 電腦版：在 5566 埠提供同一套 App，把 /api 轉給雲端，並依排程把圖存到指定資料夾
+import { execFile } from 'node:child_process';
+import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { filesOf, isDue } from './backup.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const dist = path.join(root, 'dist'), PORT = Number(process.env.PORT) || 5566;
+const conf = process.env.WALL_CONFIG || path.join(root, '.local', 'config.json');
+let cfg = { cloud: '', folder: '', code: '', last: null };
+try { cfg = { ...cfg, ...JSON.parse(readFileSync(conf, 'utf8')) }; } catch { /* 第一次啟動 */ }
+const save = () => { mkdirSync(path.dirname(conf), { recursive: true }); writeFileSync(conf, JSON.stringify(cfg, null, 2)); };
+if (process.argv[2]) { cfg.cloud = new URL(process.argv[2]).origin; save(); }
+
+const cloud = (p, init = {}) => fetch(`${cfg.cloud}/api/${p}`, {
+  ...init, headers: { Authorization: `Bearer ${cfg.code}`, 'Content-Type': 'application/json', 'User-Agent': 'WALL-desktop' }, signal: AbortSignal.timeout(30000),
+});
+
+let running = null;
+const backup = keep => (running ??= doBackup(keep).finally(() => { running = null; }));
+async function doBackup(keep) {
+  const at = Date.now();
+  let count = 0, error = '';
+  try {
+    const r = await cloud('backup');
+    if (!r.ok) throw new Error(`雲端回應 ${r.status}`);
+    const files = filesOf((await r.json()).projects);
+    count = files.length;
+    if (count) {
+      const base = path.join(cfg.folder, 'WALL 備份'), d = new Date(at), z = n => String(n).padStart(2, '0');
+      const name = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
+      const tmp = path.join(base, `.${name}`);
+      await mkdir(tmp, { recursive: true });
+      for (const f of files) await writeFile(path.join(tmp, f.name), f.text);
+      await rename(tmp, path.join(base, name)); // 全部寫完才改成正式名稱，中斷時不會留下半份
+      // 只清理自己依時間命名的資料夾
+      const old = (await readdir(base, { withFileTypes: true })).filter(e => e.isDirectory() && /^\d{4}-\d\d-\d\d_\d{6}$/.test(e.name)).map(e => e.name).sort();
+      for (const n of old.slice(0, Math.max(0, old.length - keep))) await rm(path.join(base, n), { recursive: true });
+    }
+  } catch (e) { error = `備份失敗：${e.message}`; }
+  cfg.last = { at, count, ok: !error, error };
+  save();
+  await cloud('backup-config', { method: 'POST', body: JSON.stringify(cfg.last) }).catch(() => {});
+}
+
+async function tick() {
+  if (!cfg.folder || !cfg.code || !cfg.cloud) return;
+  try {
+    const r = await cloud('backup-config');
+    if (!r.ok) return;
+    const { config } = await r.json();
+    const good = cfg.last?.ok ? cfg.last.at : 0;
+    if (config && isDue(config, good, Date.now())) await backup(config.keep);
+  } catch { /* 離線：下次再試 */ }
+}
+
+const run = promisify(execFile), opt = { cwd: root, windowsHide: true };
+const npm = a => run('cmd.exe', ['/c', 'npm', ...a], opt);
+async function update() {
+  try {
+    const head = async () => (await run('git', ['rev-parse', 'HEAD'], opt)).stdout.trim();
+    const before = await head();
+    await run('git', ['pull', '--ff-only'], opt);
+    if (before === await head() && existsSync(path.join(dist, 'index.html'))) return;
+    await npm(['ci']);
+    await npm(['run', 'build']);
+    console.log('已更新到最新版本。');
+  } catch (e) { console.log(`檢查更新失敗，沿用現在的版本（${String(e.message).split('\n')[0]}）`); }
+}
+
+const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript', css: 'text/css', json: 'application/json', png: 'image/png', wasm: 'application/wasm', webmanifest: 'application/manifest+json' };
+const body = async (req, max = 1_100_000) => {
+  const parts = []; let n = 0;
+  for await (const c of req) { n += c.length; if (n > max) throw new Error('內容太大'); parts.push(c); }
+  return Buffer.concat(parts);
+};
+const json = (res, status, v) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(v)); };
+const status = () => ({ folder: cfg.folder, linked: !!(cfg.folder && cfg.code), cloud: !!cfg.cloud, last: cfg.last });
+
+http.createServer(async (req, res) => {
+  try {
+    // 只接受本機網址；擋掉其他網站借瀏覽器呼叫這個服務
+    if (![`localhost:${PORT}`, `127.0.0.1:${PORT}`].includes(req.headers.host)) { res.writeHead(403).end(); return; }
+    const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    if (p.startsWith('/local/')) {
+      if (p === '/local/status' && req.method === 'GET') return json(res, 200, status());
+      if (req.method !== 'POST' || req.headers['x-wall'] !== '1') return json(res, 403, { error: '不允許' });
+      const b = JSON.parse((await body(req)).toString() || '{}');
+      if (p === '/local/folder') {
+        const dir = String(b.folder ?? '').trim().replace(/^"|"$/g, '');
+        if (!path.isAbsolute(dir)) return json(res, 400, { error: '請輸入完整路徑，例如 D:\\平面圖備份。' });
+        if (!/^[a-z2-7]{26}$/.test(b.code ?? '')) return json(res, 400, { error: '還沒有連上雲端，請先完成同步。' });
+        try { await mkdir(dir, { recursive: true }); if (!(await stat(dir)).isDirectory()) throw 0; } catch { return json(res, 400, { error: '這個資料夾無法建立或寫入。' }); }
+        Object.assign(cfg, { folder: dir, code: b.code });
+        save();
+        tick();
+        return json(res, 200, status());
+      }
+      if (p === '/local/run') {
+        if (!cfg.folder) return json(res, 400, { error: '請先設定備份資料夾。' });
+        const c = await cloud('backup-config').then(r => r.json()).catch(() => null);
+        await backup(c?.config?.keep ?? 30);
+        return json(res, 200, status());
+      }
+      return json(res, 404, { error: '沒有這個功能' });
+    }
+    if (p.startsWith('/api/')) {
+      if (!cfg.cloud) return json(res, 503, { error: '尚未設定雲端網址' });
+      const r = await fetch(cfg.cloud + p, {
+        method: req.method, body: ['GET', 'HEAD'].includes(req.method) ? undefined : await body(req), signal: AbortSignal.timeout(20000),
+        headers: { Authorization: req.headers.authorization ?? '', 'Content-Type': 'application/json', 'User-Agent': 'WALL-desktop' },
+      });
+      res.writeHead(r.status, { 'Content-Type': r.headers.get('content-type') ?? 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(Buffer.from(await r.arrayBuffer()));
+    }
+    let file = path.join(dist, p);
+    if (!file.startsWith(dist + path.sep) || !path.extname(file) || !existsSync(file)) file = path.join(dist, 'index.html');
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file).slice(1)] ?? 'application/octet-stream', 'Cache-Control': p.startsWith('/assets/') ? 'max-age=31536000, immutable' : 'no-cache' });
+    createReadStream(file).on('error', () => res.destroy()).pipe(res);
+  } catch (e) { if (!res.headersSent) json(res, 502, { error: String(e.message) }); else res.destroy(); }
+}).on('error', e => {
+  console.error(e.code === 'EADDRINUSE' ? `${PORT} 埠已被其他程式使用，W.A.L.L. 可能已經開著。` : e);
+  process.exit(1);
+}).listen(PORT, '127.0.0.1', () => console.log(`W.A.L.L. 電腦版：http://localhost:${PORT}`));
+
+if (!process.env.WALL_NO_UPDATE) { update(); setInterval(update, 6 * 3600e3); }
+tick();
+setInterval(tick, 60e3);

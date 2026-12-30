@@ -1,0 +1,138 @@
+import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Editor } from './Editor';
+import { Inspector, ProjectsPage, SettingsPage } from './Panels';
+import { deleteWall } from './core/geometry';
+import { importError, importFile } from './importer';
+import { placeUnder } from './files';
+import { startSync } from './sync';
+import type { Built } from './model';
+import { commit, getState, redo, setState, undo, useStore, type Tool } from './store';
+import './styles.css';
+
+const Viewer3D = lazy(() => import('./Viewer3D'));
+
+const I = ({ children }: { children: ReactNode }) => (
+  <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>
+);
+const TOOLS: [Tool, string, string, ReactNode][] = [
+  ['select', '選取', 'v', <I><path d="M5 3l14 8-6 2-3 6z" /></I>],
+  ['wall', '牆', 'w', <I><path d="M4 20V4h16M9 20V9h11M4 20h5M20 4v5" /></I>],
+  ['opening', '門窗', 'o', <I><path d="M3 20h4M17 20h4M7 20V5h0a13 13 0 0110 15" /></I>],
+  ['column', '柱', 'c', <I><rect x="6" y="6" width="12" height="12" /><path d="M6 6l12 12M18 6L6 18" /></I>],
+  ['beam', '樑', 'b', <I><path d="M3 9h18M3 15h18" strokeDasharray="4 3" /></I>],
+  ['dim', '標註', 'd', <I><path d="M3 7v10M21 7v10M3 12h18M6 9l-3 3 3 3M18 9l3 3-3 3" /></I>],
+];
+
+function removeSelected() {
+  const { sel, project: { plan } } = getState();
+  if (!sel) return;
+  if (sel.type === 'wall') commit(deleteWall(plan, sel.id));
+  else if (sel.type === 'column') commit({ ...plan, columns: plan.columns.filter(k => k.id !== sel.id) });
+  else if (sel.type === 'opening') commit({ ...plan, openings: plan.openings.filter(k => k.id !== sel.id) });
+  else if (sel.type === 'beam') commit({ ...plan, beams: plan.beams.filter(k => k.id !== sel.id) });
+  else if (sel.type === 'dim') commit({ ...plan, dims: plan.dims.filter(k => k.id !== sel.id) });
+  else return;
+  setState({ sel: null });
+}
+
+function App() {
+  const { project, tool, chain, past, future, saveError, notice } = useStore(s => s);
+  const [page, setPage] = useState<'projects' | 'settings' | '3d' | null>(null);
+  const [fitKey, setFit] = useState(0);
+  const [fixed, setFixed] = useState<string>();
+  const [turn, setTurn] = useState<string>();
+  const sel = useStore(s => s.sel);
+  const [busy, setBusy] = useState(false);
+  const [model, setModel] = useState<{ built: Built; name: string } | null>(null);
+  const buildPlanModel = useCallback(async () => (await import('./model')).buildPlan(project.plan), [project.plan]);
+  const [planModel, setPlanModel] = useState<Built | null>(null);
+  const getPlan = useCallback(() => planModel!, [planModel]), getModel = useCallback(() => model!.built, [model]);
+  useEffect(() => {
+    if (page !== '3d') return;
+    let on = true;
+    buildPlanModel().then(b => { if (on) setPlanModel(b); }, () => { setPage(null); setState({ notice: '3D 程式下載失敗，請連上網路後再試。' }); });
+    return () => { on = false; setPlanModel(null); };
+  }, [page, buildPlanModel]);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setState({ notice: '' }), 6000);
+    return () => clearTimeout(t);
+  }, [notice]);
+  const onImport = async (f: File) => {
+    setPage(null);
+    setBusy(true);
+    await new Promise(r => setTimeout(r, 50)); // 先讓「正在讀取」畫出來
+    try {
+      const r = await importFile(f);
+      if (r.kind === 'plan') { await placeUnder(f.name, r.data, r.scale); setState({ notice: r.note ?? '' }); }
+      else setModel({ built: await (await import('./model')).buildModel(r.ext, r.bytes), name: f.name });
+    } catch (e) { console.warn(e); setState({ notice: importError(e, f.name) }); }
+    setBusy(false);
+  };
+  const pick = (t: Tool) => setState({ mode: null, calib: null, tool: t, sel: null, chain: null, detach: false });
+  useEffect(() => setTurn(undefined), [sel?.id]);
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (page || model || e.target instanceof HTMLInputElement) return;
+      const k = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
+      else if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); redo(); }
+      else if (e.ctrlKey || e.metaKey || e.altKey) return;
+      else if (k === 'escape') setState({ sel: null, chain: null, detach: false });
+      else if (k === 'delete' || k === 'backspace') removeSelected();
+      else { const t = TOOLS.find(m => m[2] === k); if (t) pick(t[0]); }
+    };
+    // iPhone 鍵盤會蓋住底部面板，依可視範圍把面板往上推
+    const vv = window.visualViewport;
+    const kb = () => vv && document.documentElement.style.setProperty('--kb', `${Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop))}px`);
+    window.addEventListener('keydown', key);
+    vv?.addEventListener('resize', kb);
+    vv?.addEventListener('scroll', kb);
+    return () => { window.removeEventListener('keydown', key); vv?.removeEventListener('resize', kb); vv?.removeEventListener('scroll', kb); };
+  }, [page, model]);
+
+  const empty = !project.plan.walls.length && !project.plan.columns.length && !project.plan.beams.length;
+  const activeTurn = turn && sel?.type === 'node' ? turn : undefined;
+  return (
+    <>
+      <Editor fixed={fixed} turn={activeTurn} fitKey={fitKey} />
+      <div className="topbar">
+        <button className="btn name" onClick={() => setPage('projects')}>{project.name}</button>
+        <span className="grow" />
+        <button className="btn icon" aria-label="復原" disabled={!past.length} onClick={undo}><I><path d="M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3" /></I></button>
+        <button className="btn icon" aria-label="重做" disabled={!future.length} onClick={redo}><I><path d="M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3" /></I></button>
+        <button className="btn primary" disabled={empty} onClick={() => setPage('3d')}>3D</button>
+        <button className="btn icon" aria-label="設定" onClick={() => setPage('settings')}><I><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></I></button>
+      </div>
+      {saveError && <p className="warn" role="alert">存檔失敗：瀏覽器的儲存空間不能用或已滿，請先輸出專案檔。</p>}
+      {(notice || busy) && <p className="toast" role="status">{busy ? '正在讀取檔案' : notice}</p>}
+      <div className="bottom">
+        <div className="float">
+          {chain && tool === 'wall' && <button className="btn" onClick={() => setState({ chain: null })}>結束連續畫</button>}
+          {project.plan.underlay && sel?.type !== 'underlay' && <button className="btn" onClick={() => setState({ tool: 'select', chain: null, sel: { type: 'underlay', id: 'underlay' } })}>底圖</button>}
+          <span className="grow" />
+          <button className="btn icon" aria-label="顯示全圖" onClick={() => setFit(k => k + 1)}><I><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></I></button>
+        </div>
+        <Inspector fixed={fixed} setFixed={setFixed} turn={turn} setTurn={setTurn} />
+        <nav className="tools" aria-label="工具">
+          {TOOLS.map(([t, label, k, icon]) => <button key={t} aria-pressed={tool === t} title={`${label}（${k.toUpperCase()}）`} onClick={() => pick(t)}>{icon}<span>{label}</span></button>)}
+        </nav>
+      </div>
+      {page === 'projects' && <ProjectsPage onClose={() => setPage(null)} onImport={onImport} />}
+      {page === 'settings' && <SettingsPage onClose={() => setPage(null)} />}
+      {page === '3d' && <Suspense fallback={<div className="viewer"><p className="readout">正在產生 3D 模型</p></div>}>
+        {planModel && <Viewer3D build={getPlan} name={project.name} onClose={() => setPage(null)} />}</Suspense>}
+      {model && <Suspense fallback={<div className="viewer" />}>
+        <Viewer3D build={getModel} name={model.name} onClose={() => setModel(null)}
+          onSlice={async d => { await placeUnder(`${model.name}（剖面）`, d, 1); setModel(null); }} /></Suspense>}
+    </>
+  );
+}
+
+startSync();
+if (location.protocol === 'https:' && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+navigator.storage?.persist?.().catch(() => {});
+
+createRoot(document.getElementById('root')!).render(<App />);

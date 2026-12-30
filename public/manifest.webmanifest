@@ -1,0 +1,13 @@
+{
+  "name": "W.A.L.L. — Walls, Areas, Lengths & Layouts",
+  "short_name": "W.A.L.L.",
+  "lang": "zh-Hant",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0640a7",
+  "theme_color": "#072a6b",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

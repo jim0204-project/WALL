@@ -1,0 +1,403 @@
+import { useEffect, useRef, useState } from 'react';
+import type { Plan, Pt } from './core/types';
+import {
+  addWall, detachEnd, dissolve, dist, dot, lerp, moveNodes, nodeMap, planarize, project, straightRun, sub, uid, unit, wallsAt,
+} from './core/geometry';
+import { inside, wallLength } from './core/shape';
+import { placeOpening, wallUnder } from './core/openings';
+import { addTraced, nearestVertex, segmentsIn, traceWalls } from './core/trace';
+import { loadUnder } from './files';
+import { snapOffset, snapPoint, type Snap } from './core/snap';
+import { fmtLen, UNIT_NAME } from './core/units';
+import { beamPolygon, bounds, columnPolygon, drawScene, shapeOf, toScreen, toWorld, type Draft, type Overlay, type View } from './render';
+import { commit, getState, setState, useStore, type Selection } from './store';
+
+type Act =
+  | { kind: 'draw'; start: Pt; origin: Snap; draft: Draft | null }
+  | { kind: 'place' }
+  | { kind: 'pan'; last: Pt; start: Pt; hit: Selection; moved: boolean }
+  | { kind: 'drag'; start: Pt; world: Pt; hit: NonNullable<Selection>; end?: 'p1' | 'p2'; base: Plan; moved: boolean; loose?: string[] }
+  | { kind: 'pinch'; d: number; mid: Pt; view: View }
+  | { kind: 'under'; world: Pt; base: Plan }
+  | { kind: 'box'; from: Pt; to: Pt }
+  | { kind: 'idle' };
+
+const SLOP = 7;
+
+export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string; fitKey: number }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const view = useRef<View>({ x: -800, y: -1200, s: 0.07 });
+  const act = useRef<Act | null>(null);
+  const live = useRef<Plan | null>(null);
+  const snap = useRef<Snap | undefined>(undefined);
+  const finger = useRef<Pt | null>(null);
+  const pointers = useRef(new Map<string, Pt>());
+  const frame = useRef(0);
+  const [readout, setReadout] = useState('');
+  const { project: proj, settings, sel, chain, tool, under, mode, calib } = useStore(s => s);
+  const extra = useRef({ fixed, turn });
+  extra.current = { fixed, turn };
+
+  const paint = () => {
+    frame.current = 0;
+    const el = canvas.current;
+    if (!el) return;
+    const st = getState(), r = window.devicePixelRatio || 1, W = el.clientWidth, H = el.clientHeight;
+    if (el.width !== Math.round(W * r) || el.height !== Math.round(H * r)) { el.width = Math.round(W * r); el.height = Math.round(H * r); }
+    const g = el.getContext('2d')!;
+    const a = act.current;
+    const o: Overlay = {
+      sel: st.sel, chain: st.tool === 'wall' ? st.chain : null, snap: snap.current,
+      draft: a?.kind === 'draw' && a.draft ? a.draft : st.calib ? { kind: 'dim', from: st.calib.from, to: st.calib.to, width: 0 } : undefined,
+      under: st.under, box: a?.kind === 'box' ? [a.from, a.to] : undefined, ...extra.current,
+    };
+    const plan = live.current ?? st.project.plan;
+    g.setTransform(r, 0, 0, r, 0, 0);
+    drawScene(g, view.current, W, H, plan, st.settings, o);
+
+    // 放大鏡：手指會擋住端點，把附近畫面放大顯示在手指上方
+    const f = finger.current;
+    if (f && ((o.draft && !st.calib) || snap.current)) {
+      const R = 58, k = 2, up = f.y - 125 > R + 70;
+      const c = { x: up ? Math.min(W - R - 8, Math.max(R + 8, f.x)) : f.x < W / 2 ? W - R - 12 : R + 12, y: up ? f.y - 125 : R + 80 };
+      const w = toWorld(view.current, f), s = view.current.s * k;
+      g.save();
+      g.beginPath(); g.arc(c.x, c.y, R, 0, 7); g.clip();
+      g.translate(c.x - R, c.y - R);
+      drawScene(g, { s, x: w.x - R / s, y: w.y - R / s }, R * 2, R * 2, plan, st.settings, { ...o, labels: false });
+      g.restore();
+      g.beginPath(); g.arc(c.x, c.y, R, 0, 7);
+      g.strokeStyle = '#fff'; g.lineWidth = 3; g.stroke();
+    }
+  };
+  const redraw = () => { if (!frame.current) frame.current = requestAnimationFrame(paint); };
+
+  const fit = () => {
+    const el = canvas.current!, b = bounds(getState().project.plan, getState().under);
+    const W = el.clientWidth, H = el.clientHeight;
+    if (!b) { view.current = { s: 0.07, x: -W * 0.15 / 0.07, y: -H * 0.25 / 0.07 }; redraw(); return; }
+    const top = 96, bottom = 130, side = 48;
+    const s = Math.min(0.5, (W - side * 2) / Math.max(1, b[2] - b[0]), (H - top - bottom) / Math.max(1, b[3] - b[1]));
+    view.current = { s, x: (b[0] + b[2]) / 2 - W / 2 / s, y: (b[1] + b[3]) / 2 - (top + (H - top - bottom) / 2) / s };
+    redraw();
+  };
+
+  useEffect(redraw, [proj, settings, sel, chain, tool, fixed, turn, under, mode, calib]);
+  useEffect(fit, [proj.id, fitKey, !!under]);
+  useEffect(() => { loadUnder(); }, [proj.id, proj.plan.underlay?.name]);
+  useEffect(() => {
+    const ro = new ResizeObserver(redraw);
+    ro.observe(canvas.current!);
+    // React 的 onWheel 是被動監聽，擋不住瀏覽器縮放，所以自己掛
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const r = canvas.current!.getBoundingClientRect();
+      zoom({ x: e.clientX - r.left, y: e.clientY - r.top }, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)));
+    };
+    const el = canvas.current!;
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => { ro.disconnect(); el.removeEventListener('wheel', wheel); cancelAnimationFrame(frame.current); frame.current = 0; };
+  }, []);
+
+  function zoom(at: Pt, k: number) {
+    const v = view.current, s = Math.min(2, Math.max(0.004, v.s * k)), w = toWorld(v, at);
+    view.current = { s, x: w.x - at.x / s, y: w.y - at.y / s };
+    redraw();
+  }
+
+  const local = (e: React.PointerEvent): Pt => {
+    const r = canvas.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const tolOf = (touch: boolean) => (touch ? 16 : 11) / view.current.s;
+
+  /** 底圖顯示時，端點可以吸附到底圖線條的轉角 */
+  const underOf = (tol: number) => {
+    const { under: d, project: { plan: { underlay: u } } } = getState();
+    return d && u && !u.hidden ? (p: Pt) => nearestVertex(d, u, p, tol) : undefined;
+  };
+  const snapTo = (plan: Plan, p: Pt, tol: number, from?: Pt, skip?: Set<string>) =>
+    snapPoint(plan, p, { tol, settings: getState().settings, from, skip, under: underOf(tol * 0.7) });
+
+  function hitTest(p: Pt, touch: boolean): { sel: Selection; end?: 'p1' | 'p2' } {
+    const { project: { plan }, settings: set, sel: cur } = getState();
+    const v = view.current, w = toWorld(v, p), pad = (touch ? 12 : 6) / v.s;
+    const near = (q: Pt, px: number) => dist(toScreen(v, q), p) <= px;
+    const pos = nodeMap(plan);
+    if (cur?.type === 'wall') {
+      const k = plan.walls.find(m => m.id === cur.id);
+      for (const id of k ? [k.a, k.b] : []) if (near(pos.get(id)!, touch ? 26 : 14)) return { sel: { type: 'node', id } };
+    }
+    const beamEnd = (id: string, px: number) => {
+      const b = plan.beams.find(m => m.id === id);
+      return b && near(b.p1, px) ? 'p1' as const : b && near(b.p2, px) ? 'p2' as const : undefined;
+    };
+    if (cur?.type === 'beam') { const end = beamEnd(cur.id, touch ? 26 : 14); if (end) return { sel: cur, end }; }
+    for (const k of plan.openings) {
+      const m = placeOpening(plan, k), s = m && dot(sub(w, m.a), m.dir);
+      if (m && s! >= m.s1 && s! <= m.s2 && Math.abs(m.dir.x * (w.y - m.a.y) - m.dir.y * (w.x - m.a.x)) <= m.wall.thickness / 2 + pad) return { sel: { type: 'opening', id: k.id } };
+    }
+    for (const c of plan.columns) if (inside(w, columnPolygon(c)) || near(c, 12)) return { sel: { type: 'column', id: c.id } };
+    const n = plan.nodes.filter(m => near(m, touch ? 17 : 10)).sort((a, b) => dist(a, w) - dist(b, w))[0];
+    if (n) return { sel: { type: 'node', id: n.id } };
+    for (const d of plan.dims) if (project(w, d.p1, d.p2).d <= pad) return { sel: { type: 'dim', id: d.id } };
+    const k = plan.walls.map(m => ({ m, d: project(w, pos.get(m.a)!, pos.get(m.b)!).d - m.thickness / 2 }))
+      .filter(e => e.d <= pad).sort((a, b) => a.d - b.d)[0];
+    if (k) return { sel: { type: 'wall', id: k.m.id } };
+    for (const b of plan.beams) if (inside(w, beamPolygon(b)) || project(w, b.p1, b.p2).d <= pad) return { sel: { type: 'beam', id: b.id } };
+    const r = shapeOf(plan, set.areaBasis).rooms.find(m => inside(w, m.points));
+    return { sel: r ? { type: 'room', id: r.key } : null };
+  }
+
+  const say = (a: Pt, b: Pt) => {
+    const s = getState().settings;
+    let deg = Math.atan2(a.y - b.y, b.x - a.x) * 180 / Math.PI;
+    if (deg < -0.05) deg += 360;
+    setReadout(`${fmtLen(dist(a, b), s)} ${UNIT_NAME[s.lengthUnit]}　${Math.abs(deg).toFixed(1)}°`);
+  };
+
+  function reset() {
+    act.current = null; live.current = null; snap.current = undefined; finger.current = null;
+    setReadout('');
+    redraw();
+  }
+
+  function down(e: React.PointerEvent) {
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    try { canvas.current!.setPointerCapture(e.pointerId); } catch { /* 指標已放開 */ }
+    const p = local(e), touch = e.pointerType !== 'mouse';
+    pointers.current.set(String(e.pointerId), p);
+    if (pointers.current.size === 2) {
+      reset();
+      const [a, b] = [...pointers.current.values()];
+      act.current = { kind: 'pinch', d: dist(a, b), mid: lerp(a, b, 0.5), view: view.current };
+      return;
+    }
+    if (pointers.current.size > 2 || act.current) return;
+    const st = getState(), plan = st.project.plan, w = toWorld(view.current, p), tol = tolOf(touch);
+    finger.current = touch ? p : null;
+
+    if (e.button === 1 || e.button === 2) { act.current = { kind: 'pan', last: p, start: p, hit: st.sel, moved: true }; return; }
+    if (st.mode === 'move') { act.current = { kind: 'under', world: w, base: plan }; return; }
+    if (st.mode === 'box') { act.current = { kind: 'box', from: w, to: w }; return; }
+    if (st.mode === 'calib') {
+      const q = underOf(tol)?.(w) ?? w;
+      act.current = { kind: 'draw', start: p, origin: { ...q, kind: 'under', guides: [] }, draft: null };
+      setState({ calib: null });
+      return;
+    }
+    if (st.tool === 'opening') { act.current = { kind: 'pan', last: p, start: p, hit: null, moved: false }; return; }
+    if (st.tool === 'select') {
+      const h = hitTest(p, touch);
+      if (h.sel && h.sel.type !== 'room' && h.sel.type !== 'dim') act.current = { kind: 'drag', start: p, world: w, hit: h.sel, end: h.end, base: plan, moved: false };
+      else act.current = { kind: 'pan', last: p, start: p, hit: h.sel, moved: false };
+      return;
+    }
+    if (st.tool === 'column') {
+      act.current = { kind: 'place' };
+      snap.current = snapTo(plan, w, tol);
+    } else {
+      const origin = snapTo(plan, w, tol);
+      act.current = { kind: 'draw', start: p, origin, draft: null };
+      snap.current = origin;
+    }
+    redraw();
+  }
+
+  function move(e: React.PointerEvent) {
+    const id = String(e.pointerId), p = local(e), touch = e.pointerType !== 'mouse';
+    const st = getState(), a = act.current;
+    if (!pointers.current.has(id)) {
+      if (st.tool !== 'select' && st.tool !== 'opening' && !st.mode && !touch) {
+        snap.current = snapTo(st.project.plan, toWorld(view.current, p), tolOf(false), st.tool === 'wall' && st.chain ? st.chain : undefined);
+        redraw();
+      }
+      return;
+    }
+    pointers.current.set(id, p);
+    if (!a) return;
+    if (a.kind === 'pinch') {
+      const [q, r] = [...pointers.current.values()];
+      if (!r) return;
+      const mid = lerp(q, r, 0.5), s = Math.min(2, Math.max(0.004, a.view.s * dist(q, r) / Math.max(1, a.d))), w = toWorld(a.view, a.mid);
+      view.current = { s, x: w.x - mid.x / s, y: w.y - mid.y / s };
+      redraw();
+      return;
+    }
+    if (finger.current) finger.current = p;
+    const w = toWorld(view.current, p), tol = tolOf(touch), set = st.settings;
+
+    if (a.kind === 'pan') {
+      if (!a.moved && dist(p, a.start) < SLOP) return;
+      a.moved = true;
+      const v = view.current;
+      view.current = { ...v, x: v.x - (p.x - a.last.x) / v.s, y: v.y - (p.y - a.last.y) / v.s };
+      a.last = p;
+    } else if (a.kind === 'under') {
+      const u = a.base.underlay!, d = sub(w, a.world);
+      live.current = { ...a.base, underlay: { ...u, x: u.x + d.x, y: u.y + d.y } };
+    } else if (a.kind === 'box') {
+      a.to = w;
+    } else if (a.kind === 'place') {
+      snap.current = snapTo(st.project.plan, w, tol);
+    } else if (a.kind === 'draw') {
+      if (!a.draft && dist(p, a.start) < SLOP) return;
+      const kind = st.mode === 'calib' ? 'dim' : st.tool as 'wall' | 'beam' | 'dim';
+      const from = a.draft?.from ?? { x: a.origin.x, y: a.origin.y };
+      const to: Snap = st.mode === 'calib' ? { ...(underOf(tol)?.(w) ?? w), kind: 'under', guides: [] } : snapTo(st.project.plan, w, tol, from);
+      a.draft = { kind, from, to, width: kind === 'beam' ? set.beam.width : set.wallThickness };
+      snap.current = to;
+      say(from, to);
+    } else if (a.kind === 'drag') {
+      if (!a.moved && dist(p, a.start) < SLOP) return;
+      if (!a.moved) {
+        a.moved = true;
+        if (a.hit.type === 'node' && st.detach && st.sel?.type === 'wall') {
+          const old = a.hit.id, r = detachEnd(a.base, st.sel.id, old);
+          a.base = r.plan; a.hit = { type: 'node', id: r.nodeId }; a.loose = [old];
+        } else if (a.hit.type !== 'node') setState({ sel: a.hit });
+      }
+      drag(a, w, tol);
+    }
+    redraw();
+  }
+
+  function drag(a: Extract<Act, { kind: 'drag' }>, w: Pt, tol: number) {
+    const set = getState().settings, { base, hit } = a, d = sub(w, a.world);
+    if (hit.type === 'node') {
+      const at = wallsAt(base, hit.id);
+      const pos = nodeMap(base);
+      // 只接一道牆時，拖動端點沿用畫牆的角度吸附
+      const one = at.length === 1 ? pos.get(at[0].a === hit.id ? at[0].b : at[0].a)! : undefined;
+      const s = snapTo(base, w, tol, one, new Set([hit.id]));
+      snap.current = s;
+      live.current = moveNodes(base, new Map([[hit.id, s]]));
+      if (one) say(one, s);
+    } else if (hit.type === 'wall') {
+      const run = straightRun(base, hit.id), pos = nodeMap(base), k = base.walls.find(m => m.id === hit.id)!;
+      const u = unit(sub(pos.get(k.b)!, pos.get(k.a)!)), n = { x: -u.y, y: u.x };
+      const free = [k.a, k.b].every(id => wallsAt(base, id).length === 1);
+      const off = snapOffset(base, run, n, dot(d, n), tol, set.grid);
+      const along = free ? snapOffset(base, run, u, dot(d, u), tol, set.grid) : 0; // 沒接任何牆才能沿著自己滑動
+      live.current = moveNodes(base, new Map([...run].map(id => {
+        const m = pos.get(id)!;
+        return [id, { x: m.x + n.x * off + u.x * along, y: m.y + n.y * off + u.y * along }];
+      })));
+      setReadout(`移動 ${fmtLen(Math.hypot(off, along), set, true)}`);
+    } else if (hit.type === 'opening') {
+      const o = base.openings.find(m => m.id === hit.id)!, k = wallUnder(base, w, tol * 3);
+      if (k) live.current = { ...base, openings: base.openings.map(m => (m === o ? { ...o, wall: k.wall.id, t: k.t } : m)) };
+    } else if (hit.type === 'column') {
+      const c = base.columns.find(m => m.id === hit.id)!, rest = { ...base, columns: base.columns.filter(m => m !== c) };
+      const s = snapPoint(rest, { x: c.x + d.x, y: c.y + d.y }, { tol, settings: set });
+      snap.current = s;
+      live.current = { ...base, columns: base.columns.map(m => (m === c ? { ...c, x: s.x, y: s.y } : m)) };
+    } else if (hit.type === 'beam') {
+      const b = base.beams.find(m => m.id === hit.id)!;
+      let next = b;
+      if (a.end) {
+        const from = a.end === 'p1' ? b.p2 : b.p1, s = snapPoint(base, w, { tol, settings: set, from });
+        snap.current = s;
+        next = { ...b, [a.end]: { x: s.x, y: s.y } };
+        say(from, s);
+      } else {
+        const s = snapPoint(base, { x: b.p1.x + d.x, y: b.p1.y + d.y }, { tol, settings: set });
+        snap.current = s;
+        next = { ...b, p1: { x: s.x, y: s.y }, p2: { x: s.x + b.p2.x - b.p1.x, y: s.y + b.p2.y - b.p1.y } };
+      }
+      live.current = { ...base, beams: base.beams.map(m => (m === b ? next : m)) };
+    }
+  }
+
+  function finishLine(kind: 'wall' | 'beam' | 'dim', from: Pt, to: Snap) {
+    const { project: { plan }, settings: set } = getState();
+    if (dist(from, to) < 10) return;
+    const p1 = { x: from.x, y: from.y }, p2 = { x: to.x, y: to.y }, id = uid();
+    if (kind === 'beam') {
+      commit({ ...plan, beams: [...plan.beams, { id, p1, p2, ...set.beam }] });
+      setState({ sel: { type: 'beam', id } });
+    } else if (kind === 'dim') {
+      commit({ ...plan, dims: [...plan.dims, { id, p1, p2 }] });
+      setState({ sel: { type: 'dim', id } });
+    } else {
+      const next = addWall(plan, p1, p2, set.wallThickness, set.wallHeight);
+      commit(next);
+      // 接到既有的端點或牆身就結束連續畫；否則下一道從這裡接續
+      const closed = to.kind === 'node' || to.kind === 'wall';
+      const n = next.nodes.find(m => dist(m, p2) <= 1), last = n && wallsAt(next, n.id).find(k => !plan.walls.some(m => m.id === k.id));
+      setState({ chain: closed ? null : p2, sel: last ? { type: 'wall', id: last.id } : null });
+    }
+  }
+
+  function placeAt(w: Pt, tol: number) {
+    const { project: { plan }, settings: set } = getState(), k = wallUnder(plan, w, tol);
+    if (!k) { setReadout('請點在牆上放置門窗'); setTimeout(() => setReadout(''), 1600); return; }
+    const id = uid();
+    commit({ ...plan, openings: [...plan.openings, { id, wall: k.wall.id, t: k.t, kind: 'door', sill: 0, flip: 0, ...set.door }] });
+    setState({ sel: { type: 'opening', id }, tool: 'select' });
+  }
+
+  function finishBox(a: Pt, b: Pt) {
+    const { project: { plan }, under: d, settings: set } = getState();
+    if (!d || !plan.underlay) return;
+    const segs = segmentsIn(d, plan.underlay, a, b), many = segs.length > 6000;
+    const walls = many ? [] : traceWalls(segs);
+    if (walls.length) commit(addTraced(plan, walls, set.wallHeight));
+    setState({ mode: null, notice: many ? '框選的線條太多，請分區框選。' : walls.length ? `已轉成 ${walls.length} 道牆，請檢查後修正。` : '框內找不到成對的平行線（間距 6–40 公分）。' });
+  }
+
+  function up(e: React.PointerEvent) {
+    const p = local(e), touch = e.pointerType !== 'mouse';
+    if (!pointers.current.delete(String(e.pointerId))) return;
+    const a = act.current, st = getState(), plan = st.project.plan;
+    if (a?.kind === 'pinch' || a?.kind === 'idle') {
+      act.current = pointers.current.size ? { kind: 'idle' } : null;
+      return;
+    }
+    if (!a) return;
+    if (a.kind === 'pan' && st.tool === 'opening' && !a.moved && !st.mode && e.button === 0) placeAt(toWorld(view.current, p), tolOf(touch));
+    else if (a.kind === 'pan') { if (!a.moved) setState({ sel: a.hit, detach: false }); }
+    else if (a.kind === 'place' && snap.current) {
+      const id = uid(), { x, y } = snap.current;
+      commit({ ...plan, columns: [...plan.columns, { id, x, y, rot: 0, ...st.settings.column }] });
+      setState({ sel: { type: 'column', id } });
+    } else if (a.kind === 'under') { if (live.current) commit(live.current); }
+    else if (a.kind === 'box') finishBox(a.from, a.to);
+    else if (a.kind === 'draw' && st.mode === 'calib') {
+      if (a.draft?.to && dist(a.draft.from, a.draft.to) > 1) setState({ calib: { from: a.draft.from, to: { x: a.draft.to.x, y: a.draft.to.y } } });
+    } else if (a.kind === 'draw') {
+      if (a.draft?.to) finishLine(a.draft.kind, a.draft.from, a.draft.to as Snap);
+      else if (st.tool === 'wall') {
+        if (st.chain) finishLine('wall', st.chain, snapTo(plan, toWorld(view.current, p), tolOf(touch), st.chain));
+        else setState({ chain: { x: a.origin.x, y: a.origin.y }, sel: null });
+      }
+    } else if (a.kind === 'drag') {
+      if (!a.moved) setState({ sel: a.hit, detach: false });
+      else if (live.current) {
+        let next = planarize(live.current);
+        if (a.loose) next = dissolve(next, a.loose);
+        const s = st.sel;
+        commit(next);
+        if (s && ((s.type === 'wall' && !next.walls.some(w => w.id === s.id)) || (s.type === 'node' && !next.nodes.some(n => n.id === s.id)))) setState({ sel: null });
+        setState({ detach: false });
+      }
+    }
+    reset();
+  }
+
+  function cancel(e: React.PointerEvent) {
+    pointers.current.delete(String(e.pointerId));
+    if (!pointers.current.size) reset();
+  }
+
+  const w = sel?.type === 'wall' && !readout ? shapeOf(proj.plan, settings.areaBasis).walls.find(k => k.wall.id === sel.id) : undefined;
+  const hint = readout || (mode === 'calib' && !calib ? '沿底圖上已知長度的線拖曳' : mode === 'box' ? '框住要轉成牆的線條' : mode === 'move' ? '拖曳移動底圖' : '') || (tool === 'wall' && chain ? '拖曳或點一下決定終點' : tool === 'opening' ? '點牆放置門窗' : tool === 'wall' && !proj.plan.walls.length ? '在畫面上拖曳，拉出第一道牆'
+    : w && tool === 'wall' ? `剛畫的牆 ${fmtLen(wallLength(w, settings.lengthBasis), settings, true)}` : '');
+  return (
+    <>
+      <canvas ref={canvas} className="canvas" aria-label="平面圖畫布" onPointerDown={down} onPointerMove={move} onPointerUp={up}
+        onPointerCancel={cancel} onPointerLeave={() => { if (!act.current) { snap.current = undefined; redraw(); } }} onContextMenu={e => e.preventDefault()} />
+      {hint && <div className="readout" role="status">{hint}</div>}
+    </>
+  );
+}

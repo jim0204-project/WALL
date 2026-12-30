@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "wall",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": { "directory": "dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*"] },
+  "d1_databases": [{ "binding": "DB", "database_name": "wall-db", "database_id": "5df8b2fa-5f4e-4f75-b7ff-d7d99c14a97d", "migrations_dir": "migrations" }],
+  "triggers": { "crons": ["15 19 * * *"] }
+}
