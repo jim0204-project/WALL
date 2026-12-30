@@ -6,6 +6,8 @@
 
 [繁體中文](README.md) | English
 
+<img src="docs/intro.en.png" alt="W.A.L.L. introduction: free floor plans, and your data stays yours. Draw on your phone, see it in 3D, and keep plans on your devices and in your own Cloudflare account." width="600">
+
 **A free floor plan app that keeps your drawings in your own storage.**
 
 Draw architectural floor plans on your phone, see them in 3D with one tap, and carry on at your computer. W.A.L.L. is a web app you add to your home screen, and it works offline. Its interface is in Traditional Chinese.
