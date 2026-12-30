@@ -1,9 +1,29 @@
 import { useEffect, useState } from 'react';
+import { encode } from 'uqr';
+import { linkFor } from './core/link';
 import { call, getCode, joinCode, showCode, sync, type BackupConfig } from './sync';
 import { setState, useStore } from './store';
 import { emptyPlan } from './core/types';
 import { uid } from './core/geometry';
 import { applyRemote, changed } from './store';
+
+/** 電腦版的 localhost 手機連不到，QR Code 要放雲端網址；查不到就只放同步碼 */
+const onPc = () => ['localhost', '127.0.0.1'].includes(location.hostname);
+function QrCode({ code }: { code: string }) {
+  const [text, setText] = useState(onPc() ? '' : linkFor(location.origin, code));
+  useEffect(() => { if (onPc()) local('status').then(s => setText(s.url ? linkFor(s.url, code) : code), () => setText(code)); }, [code]);
+  if (!text) return null;
+  const q = encode(text, { ecc: 'M', border: 3 });
+  return <svg className="qr" viewBox={`0 0 ${q.size} ${q.size}`} role="img" aria-label="同步碼的 QR Code" shapeRendering="crispEdges">
+    <rect width={q.size} height={q.size} fill="#fff" />
+    <path fill="#000" d={q.data.flatMap((r, y) => r.map((on, x) => (on ? `M${x} ${y}h1v1h-1z` : ''))).join('')} /></svg>;
+}
+
+/** 電腦版換了圖庫後，定時備份也要跟著換 */
+export async function relinkBackup() {
+  if (!onPc()) return;
+  try { const s = await local('status'); if (s.linked) await local('folder', { folder: s.folder, code: getCode() }); } catch { /* 開發伺服器沒有備份功能 */ }
+}
 
 export function SyncPanel() {
   const state = useStore(s => s.sync);
@@ -15,18 +35,19 @@ export function SyncPanel() {
     const r = await joinCode(text);
     setBusy(false);
     setMsg({ ok: '已連上，兩台裝置的圖會自動同步。', bad: '同步碼應為 26 個字母與數字，請再檢查。', missing: '找不到這組同步碼，請確認沒有打錯。', offline: '現在連不上雲端，請稍後再試。' }[r]);
-    if (r === 'ok') setText('');
+    if (r === 'ok') { setText(''); relinkBackup(); }
   };
   return <>
     <h3>雲端同步</h3>
     <div className="between"><p className={state === 'error' ? 'note bad' : 'note'} role="status">{label}</p>
       <button className="text" onClick={() => sync()}>立即同步</button></div>
     {code && (show
-      ? <><p className="code">{showCode(code)}</p>
-        <p className="note">在另一台裝置輸入這組碼，就會看到同一批圖。拿到這組碼的人都能看和修改你的圖，請收好；換手機或清除瀏覽器資料後，也要靠它找回圖面。</p>
+      ? <><QrCode code={code} /><p className="code">{showCode(code)}</p>
+        <p className="note">在另一台裝置打開 W.A.L.L.，按「掃描 QR Code」或輸入這組碼，就會看到同一批圖。拿到這組碼的人都能看和修改你的圖，請收好；換手機或清除瀏覽器資料後，也要靠它找回圖面。</p>
         <div className="chips"><button className="chip" onClick={() => navigator.clipboard.writeText(showCode(code)).then(() => setMsg('已複製同步碼。'), () => setMsg('無法複製，請手動抄下。'))}>複製同步碼</button>
           <button className="chip" onClick={() => setShow(false)}>隱藏</button></div></>
-      : <div className="chips"><button className="chip" onClick={() => setShow(true)}>顯示我的同步碼</button></div>)}
+      : <div className="chips"><button className="chip" onClick={() => setShow(true)}>顯示我的同步碼</button>
+        <button className="chip" onClick={() => setState({ join: 'scan' })}>掃描 QR Code</button></div>)}
     <label className="field"><span>輸入另一台裝置的同步碼</span><span className="box">
       <input value={text} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={e => setText(e.target.value)} onKeyDown={e => e.stopPropagation()} />
       <button className="text" disabled={!text || busy} onClick={join}>連結</button></span></label>
@@ -49,7 +70,7 @@ export function BackupPanel() {
   const [pc, setPc] = useState<Local | null>(null), [folder, setFolder] = useState(''), [msg, setMsg] = useState('');
   const load = () => {
     call('backup-config').then(r => { if (r.status === 200) { if (r.data.config) setCfg(r.data.config); setStatus(r.data.status); } }).catch(() => {});
-    if (['localhost', '127.0.0.1'].includes(location.hostname)) local('status').then(s => { setPc(s); setFolder(s.folder); }).catch(() => {});
+    if (onPc()) local('status').then(s => { setPc(s); setFolder(s.folder); }).catch(() => {});
   };
   useEffect(load, []);
   const set = async (p: Partial<BackupConfig>) => {

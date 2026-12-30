@@ -82,6 +82,8 @@ export async function sync(): Promise<void> {
     if (list.status === 404) {
       const made = await call('space', 'POST');
       if (made.status !== 200) throw new Error(`space ${made.status}`);
+      // 雲端是全新的：以前的同步紀錄都不算數，這台的圖全部重新上傳
+      for (const id of Object.keys(meta)) { if (meta[id].deleted) delete meta[id]; else meta[id] = { rev: 0, dirty: true }; }
       list = await call('projects');
     }
     if (list.status !== 200) throw new Error(`list ${list.status}`);

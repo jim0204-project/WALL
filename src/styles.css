@@ -95,6 +95,8 @@ h1, h2, h3, p { margin: 0; }
 
 .between { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .code { font: 600 17px/1.6 ui-monospace, Consolas, monospace; user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; background: var(--navy); padding: 10px 12px; border-radius: 9px; }
+.qr { display: block; width: min(240px, 70vw); height: min(240px, 70vw); border-radius: 9px; }
+.scan { display: block; width: 100%; height: min(100vw, 52vh); object-fit: cover; border-radius: 12px; background: #000; }
 .toast { position: absolute; top: calc(var(--top) + 64px); left: 50%; transform: translateX(-50%); width: max-content; max-width: 92vw; padding: 10px 16px; border-radius: 10px; background: #fff; color: var(--navy); font-weight: 600; line-height: 1.5; z-index: 2; }
 summary { min-height: 40px; display: flex; align-items: center; font-size: 14px; font-weight: 600; cursor: pointer; }
 .layers { max-height: 150px; overflow-y: auto; }

@@ -29,6 +29,8 @@ export interface State {
   under: UnderData | null;
   /** 畫面下方的一次性訊息 */
   notice: string;
+  /** 連結圖庫：'scan' 為掃描畫面，其他為等待確認的同步碼 */
+  join: string | null;
 }
 
 export const K = { space: 'wall:space', sync: 'wall:sync', index: 'wall:index', last: 'wall:last', settings: 'wall:settings', project: (id: string) => `wall:p:${id}` };
@@ -55,7 +57,7 @@ function init(): State {
   const project = (last && loadProject(last)) || blank('未命名平面圖');
   return {
     project, projects, past: [], future: [], settings: { ...defaultSettings, ...saved },
-    tool: project.plan.walls.length ? 'select' : 'wall', sel: null, chain: null, detach: false, saveError: false, sync: 'busy', mode: null, calib: null, under: null, notice: '',
+    tool: project.plan.walls.length ? 'select' : 'wall', sel: null, chain: null, detach: false, saveError: false, sync: 'busy', mode: null, calib: null, under: null, notice: '', join: null,
   };
 }
 

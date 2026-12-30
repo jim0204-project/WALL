@@ -8,6 +8,8 @@ import { removeItem } from './core/handles';
 import { importError, importFile } from './importer';
 import { placeUnder } from './files';
 import { startSync } from './sync';
+import { codeFrom } from './core/link';
+import { JoinPage } from './JoinPage';
 import type { Built } from './model';
 import { commit, getState, redo, setState, undo, useStore, type Tool } from './store';
 import './styles.css';
@@ -42,7 +44,7 @@ function removeSelected() {
 const sameShape = (a: Plan, b: Plan) => a === b || ([...new Set([...Object.keys(a), ...Object.keys(b)])] as (keyof Plan)[]).every(k => k === 'north' || a[k] === b[k]);
 
 function App() {
-  const { project, tool, chain, past, future, saveError, notice } = useStore(s => s);
+  const { project, tool, chain, past, future, saveError, notice, join } = useStore(s => s);
   const [page, setPage] = useState<'projects' | 'settings' | '3d' | null>(null);
   const [fitKey, setFit] = useState(0);
   const [fixed, setFixed] = useState<string>();
@@ -84,7 +86,7 @@ function App() {
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (page || model || e.target instanceof HTMLInputElement) return;
+      if (page || model || join || e.target instanceof HTMLInputElement) return;
       const k = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
       else if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); redo(); }
@@ -100,7 +102,7 @@ function App() {
     vv?.addEventListener('resize', kb);
     vv?.addEventListener('scroll', kb);
     return () => { window.removeEventListener('keydown', key); vv?.removeEventListener('resize', kb); vv?.removeEventListener('scroll', kb); };
-  }, [page, model]);
+  }, [page, model, join]);
 
   const empty = !project.plan.walls.length && !project.plan.columns.length && !project.plan.beams.length && !project.plan.furniture.length;
   const activeTurn = turn && sel?.type === 'node' ? turn : undefined;
@@ -132,6 +134,7 @@ function App() {
       </div>
       {page === 'projects' && <ProjectsPage onClose={() => setPage(null)} onImport={onImport} />}
       {page === 'settings' && <SettingsPage onClose={() => setPage(null)} />}
+      {join && <JoinPage />}
       {page === '3d' && <Suspense fallback={<div className="viewer"><p className="readout">正在產生 3D 模型</p></div>}>
         {planModel && <Viewer3D build={getPlan} name={project.name} north={project.plan.north ?? 0} onNorth={n => { const p = getState().project.plan; if ((p.north ?? 0) !== n) commit({ ...p, north: n }); }} onClose={() => setPage(null)} />}</Suspense>}
       {model && <Suspense fallback={<div className="viewer" />}>
@@ -140,6 +143,15 @@ function App() {
     </>
   );
 }
+
+// 用手機相機掃 QR Code 打開的連結：先問過才連上，並立刻從網址移除同步碼
+const openLink = () => {
+  if (!location.hash.startsWith('#sync=')) return;
+  setState({ join: codeFrom(location.hash) });
+  history.replaceState(null, '', location.pathname);
+};
+openLink();
+window.addEventListener('hashchange', openLink);
 
 startSync();
 if (location.protocol === 'https:' && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

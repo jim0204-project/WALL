@@ -79,7 +79,7 @@ const body = async (req, max = 1_100_000) => {
   return Buffer.concat(parts);
 };
 const json = (res, status, v) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(v)); };
-const status = () => ({ folder: cfg.folder, linked: !!(cfg.folder && cfg.code), cloud: !!cfg.cloud, last: cfg.last });
+const status = () => ({ folder: cfg.folder, linked: !!(cfg.folder && cfg.code), cloud: !!cfg.cloud, url: cfg.cloud, last: cfg.last });
 
 http.createServer(async (req, res) => {
   try {
