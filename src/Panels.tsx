@@ -44,7 +44,7 @@ export function LenField({ label, mm, onSet, min = 1, max = 1e6 }: { label: stri
     parse={s => { const v = parseLen(s, u); return v !== null && v >= min && v <= max ? v : null; }} />;
 }
 
-function Seg<T extends string | number>({ label, value, options, onSet }: { label: string; value: T; options: [T, string][]; onSet: (v: T) => void }) {
+export function Seg<T extends string | number>({ label, value, options, onSet }: { label: string; value: T; options: [T, string][]; onSet: (v: T) => void }) {
   return (
     <div className="field">
       <span>{label}</span>

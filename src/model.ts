@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import type { Plan, Pt } from './core/types';
 import type { UnderData } from './core/trace';
-import { computeShape, polygonOf, type WallShape } from './core/shape';
+import { computeShape, inside, polygonOf, type WallShape } from './core/shape';
+import { sub, unit } from './core/geometry';
 import { along, placeOpening, type Placed } from './core/openings';
 import { partPolygon, partsOf, type Mat } from './core/furniture';
 import { beamPolygon, bounds, columnPolygon } from './render';
 import { guessScale } from './importer';
 
-export interface Built { group: THREE.Group; clip: THREE.Material[]; walls: THREE.Material[]; top: number; cx: number; cz: number; size: number; inside: Pt; imported: boolean }
+export interface Built { group: THREE.Group; clip: THREE.Material[]; walls: THREE.Material[]; top: number; cx: number; cz: number; size: number; inside: Pt; look?: Pt; imported: boolean; roof?: THREE.Object3D }
 
 /** 平面輪廓往上擠出：平面 (x, y) → 世界 (x, z)，高度為 y。單位公尺 */
 function prism(ps: Pt[], bottom: number, height: number): THREE.BufferGeometry {
@@ -80,11 +81,34 @@ export function buildPlan(plan: Plan): Built {
     add('furniture', prism(partPolygon(f, p), p.z, p.h), p.mat === 'glass' ? glass : mats[p.mat]);
     top = Math.max(top, p.z + p.h);
   }
+  // 看不見但會擋光的屋頂：陽光只從窗戶進來。連牆頂一起蓋，接縫才不會漏光
+  const roof = new THREE.Group(), hidden = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
+  const wallTop = Math.max(0, ...plan.walls.map(w => w.height));
+  if (shape.rooms.length) for (const ps of [...shape.rooms.map(r => r.points), ...shape.walls.map(polygonOf), ...shape.fillers]) {
+    const o = new THREE.Mesh(prism(ps, wallTop, 60), hidden);
+    o.castShadow = true;
+    roof.add(o);
+  }
   const b = bounds(plan)!, room = [...shape.rooms].sort((p, q) => q.net - p.net)[0];
+  // 室內視角：站在最大的房間裡，退到窗戶對面，面向最寬的窗
+  let eye = room?.at, look: Pt | undefined;
+  if (room) {
+    const win = placed.filter(p => p.o.kind === 'window').sort((p, q) => q.o.width - p.o.width).map(p => {
+      const m = (p.s1 + p.s2) / 2, t = p.wall.thickness / 2;
+      return { at: along(p, m), ok: [t + 50, -t - 50].some(k => inside(along(p, m, k), room.points)) };
+    }).find(p => p.ok);
+    if (win) {
+      look = win.at;
+      const d = unit(sub(room.at, look)), back = (k: number) => ({ x: room.at.x + d.x * k, y: room.at.y + d.y * k });
+      let k = 0;
+      while (k < 8000 && inside(back(k + 500), room.points)) k += 100;
+      eye = back(k);
+    }
+  }
   const cx = (b[0] + b[2]) / 2000, cz = (b[1] + b[3]) / 2000;
   return {
     group, clip: [wall, column, beam, glass, ...Object.values(mats)], walls: [wall], top: top / 1000, cx, cz, size: Math.max(3, Math.hypot(b[2] - b[0], b[3] - b[1]) / 1000),
-    inside: room ? { x: room.at.x / 1000, y: room.at.y / 1000 } : { x: cx, y: cz }, imported: false,
+    inside: eye ? { x: eye.x / 1000, y: eye.y / 1000 } : { x: cx, y: cz }, look: look && { x: look.x / 1000, y: look.y / 1000 }, imported: false, roof,
   };
 }
 

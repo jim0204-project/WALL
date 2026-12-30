@@ -160,6 +160,7 @@ export function importProject(text: string) {
     beams: list(r.beams).filter(b => pt(b?.p1) && pt(b?.p2) && num(b.width, b.depth, b.bottom)),
     dims: list(r.dims).filter(d => pt(d?.p1) && pt(d?.p2)),
     underlay: pt(r.underlay) && num(r.underlay.scale, r.underlay.rot, r.underlay.opacity) ? r.underlay : undefined,
+    north: num(r.north) ? r.north : undefined,
     openings: list(r.openings).filter(o => typeof o?.wall === 'string' && (o.kind === 'door' || o.kind === 'window') && num(o.t, o.width, o.height, o.sill, o.flip)),
     furniture: list(r.furniture).filter(f => typeof f?.id === 'string' && itemOf(String(f.kind)) && pt(f) && num(f.w, f.d, f.h, f.rot) && Math.min(f.w, f.d, f.h) > 0),
     labels: list(r.labels).filter(l => pt(l) && typeof l.name === 'string'),

@@ -1,3 +1,5 @@
+import type { SunSettings } from './sun';
+
 // 所有座標與尺寸一律以公釐儲存；y 軸向下（與螢幕相同）
 export interface Pt { x: number; y: number }
 export interface Node extends Pt { id: string }
@@ -19,6 +21,8 @@ export interface Underlay extends Pt { name: string; scale: number; rot: number;
 
 export interface Plan {
   nodes: Node[]; walls: Wall[]; columns: Column[]; beams: Beam[]; dims: Dim[]; labels: RoomLabel[]; openings: Opening[]; furniture: Furniture[]; underlay?: Underlay;
+  /** 正北方在圖面上的方向：從圖面上方順時針幾度；沒設定視為 0 */
+  north?: number;
 }
 export interface Project { id: string; name: string; updatedAt: number; plan: Plan }
 
@@ -40,6 +44,8 @@ export interface Settings {
   beam: { width: number; depth: number; bottom: number };
   door: { width: number; height: number };
   window: { width: number; height: number; sill: number };
+  /** 3D 的自然光；date 空白代表今天 */
+  sun: SunSettings;
 }
 
 export const defaultSettings: Settings = {
@@ -51,4 +57,5 @@ export const defaultSettings: Settings = {
   beam: { width: 400, depth: 700, bottom: 2300 },
   door: { width: 900, height: 2100 },
   window: { width: 1200, height: 1200, sill: 900 },
+  sun: { on: false, date: '', minutes: 600, place: 'taipei', roof: true },
 };

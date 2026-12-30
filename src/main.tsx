@@ -1,7 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Editor } from './Editor';
 import { FurnitureLibrary, Inspector, ProjectsPage, SettingsPage } from './Panels';
+import type { Plan } from './core/types';
 import { deleteWall } from './core/geometry';
 import { removeItem } from './core/handles';
 import { importError, importFile } from './importer';
@@ -38,6 +39,8 @@ function removeSelected() {
   setState({ sel: null });
 }
 
+const sameShape = (a: Plan, b: Plan) => a === b || ([...new Set([...Object.keys(a), ...Object.keys(b)])] as (keyof Plan)[]).every(k => k === 'north' || a[k] === b[k]);
+
 function App() {
   const { project, tool, chain, past, future, saveError, notice } = useStore(s => s);
   const [page, setPage] = useState<'projects' | 'settings' | '3d' | null>(null);
@@ -47,7 +50,11 @@ function App() {
   const sel = useStore(s => s.sel);
   const [busy, setBusy] = useState(false);
   const [model, setModel] = useState<{ built: Built; name: string } | null>(null);
-  const buildPlanModel = useCallback(async () => (await import('./model')).buildPlan(project.plan), [project.plan]);
+  // 只改了北方方位時沿用同一個模型，3D 視角才不會被重設
+  const shown = useRef(project.plan);
+  if (!sameShape(shown.current, project.plan)) shown.current = project.plan;
+  const solid = shown.current;
+  const buildPlanModel = useCallback(async () => (await import('./model')).buildPlan(solid), [solid]);
   const [planModel, setPlanModel] = useState<Built | null>(null);
   const getPlan = useCallback(() => planModel!, [planModel]), getModel = useCallback(() => model!.built, [model]);
   useEffect(() => {
@@ -126,7 +133,7 @@ function App() {
       {page === 'projects' && <ProjectsPage onClose={() => setPage(null)} onImport={onImport} />}
       {page === 'settings' && <SettingsPage onClose={() => setPage(null)} />}
       {page === '3d' && <Suspense fallback={<div className="viewer"><p className="readout">正在產生 3D 模型</p></div>}>
-        {planModel && <Viewer3D build={getPlan} name={project.name} onClose={() => setPage(null)} />}</Suspense>}
+        {planModel && <Viewer3D build={getPlan} name={project.name} north={project.plan.north ?? 0} onNorth={n => { const p = getState().project.plan; if ((p.north ?? 0) !== n) commit({ ...p, north: n }); }} onClose={() => setPage(null)} />}</Suspense>}
       {model && <Suspense fallback={<div className="viewer" />}>
         <Viewer3D build={getModel} name={model.name} onClose={() => setModel(null)}
           onSlice={async d => { await placeUnder(`${model.name}（剖面）`, d, 1); setModel(null); }} /></Suspense>}
