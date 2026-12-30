@@ -2,6 +2,7 @@ import type { Plan, Pt } from './types';
 import { dist, dot, lerp, nodeMap, sub, uid, unit } from './geometry';
 import type { WallShape } from './shape';
 import { itemOf, snapFurniture } from './furniture';
+import { normal, shift } from './dims';
 import { along, placeOpening } from './openings';
 
 export interface Ref { type: string; id: string }
@@ -37,7 +38,7 @@ export function frameOf(plan: Plan, ref: Ref): Frame | null {
   }
   if (ref.type === 'dim') {
     const d = plan.dims.find(k => k.id === ref.id);
-    return d ? { c: lerp(d.p1, d.p2, 0.5), u: unit(sub(d.p2, d.p1)), hw: dist(d.p1, d.p2) / 2, hd: 0, can: ['delete', 'copy', 'rotate'] } : null;
+    return d ? { c: shift(lerp(d.p1, d.p2, 0.5), normal(d.p1, d.p2), d.off ?? 0), u: unit(sub(d.p2, d.p1)), hw: dist(d.p1, d.p2) / 2, hd: 0, can: ['delete', 'copy', 'rotate'] } : null;
   }
   if (ref.type === 'opening') {
     const o = plan.openings.find(k => k.id === ref.id), p = o && placeOpening(plan, o);

@@ -8,6 +8,7 @@ import { removeItem } from './core/handles';
 import { importError, importFile } from './importer';
 import { placeUnder } from './files';
 import { startSync } from './sync';
+import { startMirror } from './folder';
 import { codeFrom } from './core/link';
 import { JoinPage } from './JoinPage';
 import type { Built } from './model';
@@ -110,7 +111,7 @@ function App() {
     <>
       <Editor fixed={fixed} turn={activeTurn} fitKey={fitKey} />
       <div className="topbar">
-        <button className="btn name" onClick={() => setPage('projects')}>{project.name}</button>
+        <button className="btn name" aria-label={`${project.name}，切換平面圖`} onClick={() => setPage('projects')}><span>{project.name}</span><svg viewBox="0 0 12 8" width="12" height="8" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1.5 1.5L6 6l4.5-4.5" /></svg></button>
         <span className="grow" />
         <button className="btn icon" aria-label="復原" disabled={!past.length} onClick={undo}><I><path d="M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3" /></I></button>
         <button className="btn icon" aria-label="重做" disabled={!future.length} onClick={redo}><I><path d="M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3" /></I></button>
@@ -154,6 +155,7 @@ openLink();
 window.addEventListener('hashchange', openLink);
 
 startSync();
+startMirror();
 if (location.protocol === 'https:' && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 navigator.storage?.persist?.().catch(() => {});
 

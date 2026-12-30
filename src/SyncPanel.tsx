@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { encode } from 'uqr';
+import { local, onPc } from './local';
 import { linkFor } from './core/link';
 import { call, getCode, joinCode, showCode, sync, type BackupConfig } from './sync';
 import { setState, useStore } from './store';
@@ -8,7 +9,6 @@ import { uid } from './core/geometry';
 import { applyRemote, changed } from './store';
 
 /** 電腦版的 localhost 手機連不到，QR Code 要放雲端網址；查不到就只放同步碼 */
-const onPc = () => ['localhost', '127.0.0.1'].includes(location.hostname);
 function QrCode({ code }: { code: string }) {
   const [text, setText] = useState(onPc() ? '' : linkFor(location.origin, code));
   useEffect(() => { if (onPc()) local('status').then(s => setText(s.url ? linkFor(s.url, code) : code), () => setText(code)); }, [code]);
@@ -56,14 +56,6 @@ export function SyncPanel() {
 }
 
 interface Local { folder: string; linked: boolean; cloud: boolean; last: { at: number; count: number; ok: boolean; error?: string } | null }
-const local = async (path: string, body?: unknown): Promise<any> => {
-  const r = await fetch(`/local/${path}`, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Wall': '1' }, body: JSON.stringify(body) });
-  if (!r.headers.get('content-type')?.includes('json')) throw new Error('not local');
-  const d = await r.json();
-  if (!r.ok) throw new Error(d.error);
-  return d;
-};
-
 export function BackupPanel() {
   const [cfg, setCfg] = useState<BackupConfig>({ every: 'off', time: '20:00', keep: 30 });
   const [status, setStatus] = useState<{ at: number; count: number; ok: boolean } | null>(null);

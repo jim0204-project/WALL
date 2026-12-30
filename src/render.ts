@@ -1,11 +1,12 @@
 import type { AreaBasis, Beam, Column, Plan, Pt, Settings } from './core/types';
 import { dist, lerp, sub, unit } from './core/geometry';
-import { computeShape, inside, polygonOf, wallLength, type Shape } from './core/shape';
+import { computeShape, inside, polygonOf, type Shape } from './core/shape';
 import { fmtArea, fmtLen } from './core/units';
 import { along, placeOpening } from './core/openings';
 import { underToWorld, type UnderData } from './core/trace';
 import { furniturePolygon, itemOf, partPolygon, partsOf } from './core/furniture';
-import { angleOf, handlesOf, type HandleKind } from './core/handles';
+import { angleOf, frameOf, handlesOf, type HandleKind } from './core/handles';
+import { dimLine, linesOf, shift, type DimLine } from './core/dims';
 import type { Snap } from './core/snap';
 import type { Selection } from './store';
 
@@ -66,7 +67,9 @@ const ICONS: Record<HandleKind, Path2D> = {
   resize: new Path2D('M-5-5L5 5M-5-1v-4h4M5 1v4h-4'),
 };
 export interface Draft { kind: 'wall' | 'beam' | 'dim'; from: Pt; to?: Pt; width: number }
-export interface Overlay { sel: Selection; draft?: Draft; snap?: Snap; chain?: Pt | null; fixed?: string; turn?: string; labels?: boolean; held?: HandleKind; under?: UnderData | null; box?: [Pt, Pt] }
+/** 畫面上文字的位置（像素），用來點選與拖開 */
+export interface Label { type: 'wall' | 'dim' | 'column' | 'beam' | 'room'; id: string; at: Pt; hw: number; ang: number; line?: [Pt, Pt] }
+export interface Overlay { sel: Selection; draft?: Draft; snap?: Snap; chain?: Pt | null; fixed?: string; turn?: string; labels?: boolean; hits?: Label[]; held?: HandleKind; under?: UnderData | null; box?: [Pt, Pt] }
 
 export function drawScene(g: CanvasRenderingContext2D, v: View, W: number, H: number, plan: Plan, set: Settings, o: Overlay) {
   const shape = shapeOf(plan, set.areaBasis);
@@ -206,34 +209,46 @@ export function drawScene(g: CanvasRenderingContext2D, v: View, W: number, H: nu
   }
 
   const dimension = (a: Pt, b: Pt, color: string) => {
-    const p = S(a), q = S(b), d = unit(sub(q, p));
-    g.strokeStyle = color;
-    g.lineWidth = 1.5;
-    line(a, b);
-    for (const e of [p, q]) {
-      g.beginPath();
-      g.moveTo(e.x - d.y * 7, e.y + d.x * 7);
-      g.lineTo(e.x + d.y * 7, e.y - d.x * 7);
-      g.stroke();
-    }
-    const m = lerp(p, q, 0.5);
-    text(fmtLen(dist(a, b), set), m.x, m.y, 13, color, 700, upright(p, q));
+    ruler({ type: 'dim', id: '', a, b, v: { x: 0, y: 0 }, off: 0, base: 0, len: dist(a, b), auto: false }, color);
   };
-  for (const d of plan.dims) dimension(d.p1, d.p2, o.sel?.type === 'dim' && o.sel.id === d.id ? COLOR.accent : COLOR.dim);
+  /** 工程圖樣式的尺寸線：兩端延伸線、箭頭，數字沿線寫。太短放不下時箭頭改從外側指入、數字移到旁邊 */
+  function ruler(l: DimLine, color: string) {
+    const s = fmtLen(l.len, set), p = S(shift(l.a, l.v, l.off)), q = S(shift(l.b, l.v, l.off)), L = dist(p, q);
+    g.font = `600 12px ${FONT}`;
+    const tw = g.measureText(s).width;
+    if (l.auto && L < tw + 8) return; // 太擠的短牆不自動標；拉出來過的一定標
+    const d = L > 0.01 ? unit(sub(q, p)) : { x: 1, y: 0 }, side = Math.sign(l.off), roomy = L >= tw + 26;
+    g.strokeStyle = g.fillStyle = color;
+    g.lineWidth = 1;
+    if (Math.abs(l.off) > l.base) for (const e of [l.a, l.b]) line(shift(e, l.v, side * (l.base + 3 / v.s)), shift(e, l.v, l.off + side * 6 / v.s));
+    const ext = roomy ? 0 : 14;
+    g.beginPath(); g.moveTo(p.x - d.x * ext, p.y - d.y * ext); g.lineTo(q.x + d.x * ext, q.y + d.y * ext); g.stroke();
+    for (const [e, k] of [[p, roomy ? 1 : -1], [q, roomy ? -1 : 1]] as const) {
+      const x = e.x + d.x * 9 * k, y = e.y + d.y * 9 * k;
+      g.beginPath(); g.moveTo(e.x, e.y); g.lineTo(x - d.y * 3, y + d.x * 3); g.lineTo(x + d.y * 3, y - d.x * 3); g.closePath(); g.fill();
+    }
+    const m = L >= tw + 8 ? lerp(p, q, 0.5) : { x: q.x + d.x * (ext + 6 + tw / 2), y: q.y + d.y * (ext + 6 + tw / 2) }, ang = upright(p, q);
+    text(s, m.x, m.y, 12, color, 600, ang);
+    if (l.id) o.hits?.push({ type: l.type, id: l.id, at: m, hw: tw / 2, ang, line: [p, q] });
+  }
+  const chosen = (type: string, id: string) => o.sel?.type === type && o.sel.id === id;
+  for (const d of plan.dims) ruler(dimLine(d), chosen('dim', d.id) ? COLOR.accent : COLOR.dim);
+  /** 可拖開的文字；拉遠後用引線連回物件 */
+  const tag = (type: 'column' | 'beam', id: string, s: string, at: Pt, tagged: Pt | undefined, to: Pt, color: string, ang = 0) => {
+    const p = tagged ? { x: at.x + tagged.x * v.s, y: at.y + tagged.y * v.s } : at;
+    if (tagged) {
+      g.strokeStyle = color; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(to.x, to.y); g.lineTo(p.x, p.y); g.stroke();
+      g.beginPath(); g.arc(to.x, to.y, 2.5, 0, 7); g.fillStyle = color; g.fill();
+    }
+    text(s, p.x, p.y, 11, color, 500, tagged ? 0 : ang);
+    g.font = `500 11px ${FONT}`;
+    o.hits?.push({ type, id, at: p, hw: g.measureText(s).width / 2, ang: tagged ? 0 : ang });
+  };
 
   if (o.labels !== false) {
     if (set.showDims) {
-      for (const w of shape.walls) {
-        const a = S(w.a), b = S(w.b), s = fmtLen(wallLength(w, set.lengthBasis), set);
-        g.font = `600 12px ${FONT}`;
-        if (dist(a, b) < g.measureText(s).width + 10) continue;
-        // 標在沒有房間的那一側；兩側都有房間就固定一側
-        const d = unit(sub(w.b, w.a)), m = lerp(w.a, w.b, 0.5);
-        const off = w.wall.thickness / 2 + 11 / v.s;
-        const l = { x: m.x - d.y * off, y: m.y + d.x * off }, r = { x: m.x + d.y * off, y: m.y - d.x * off };
-        const p = S(shape.rooms.some(k => inside(r, k.points)) && !shape.rooms.some(k => inside(l, k.points)) ? l : r);
-        text(s, p.x, p.y, 12, COLOR.dim, 600, upright(a, b));
-      }
+      for (const l of linesOf({ ...plan, dims: [] }, shape, set.lengthBasis, v.s, true)) ruler(l, chosen('wall', l.id) ? COLOR.accent : COLOR.dim);
     }
     if (set.showAngles) {
       for (const c of shape.corners) {
@@ -250,7 +265,7 @@ export function drawScene(g: CanvasRenderingContext2D, v: View, W: number, H: nu
     for (const c of plan.columns) {
       const size = c.shape === 'round' ? `柱 Ø${fmtLen(c.w, set)}` : `柱 ${fmtLen(c.w, set)}×${fmtLen(c.d, set)}`;
       const q = S(c);
-      if (v.s > 0.03) text(size, q.x, q.y + (Math.max(c.w, c.d) / 2) * v.s + 11, 11, COLOR.column);
+      if (v.s > 0.03 && !chosen('column', c.id)) tag('column', c.id, size, { x: q.x, y: q.y + (Math.max(c.w, c.d) / 2) * v.s + 11 }, c.tag, q, COLOR.column);
     }
     for (const f of plan.furniture) {
       const it = itemOf(f.kind), q = S(f);
@@ -258,12 +273,34 @@ export function drawScene(g: CanvasRenderingContext2D, v: View, W: number, H: nu
     }
     for (const b of plan.beams) {
       const p = S(b.p1), q = S(b.p2), m = lerp(p, q, 0.5);
-      if (dist(p, q) > 80) text(`樑 ${fmtLen(b.width, set)}×${fmtLen(b.depth, set)}`, m.x, m.y, 11, COLOR.beam, 500, upright(p, q));
+      if (dist(p, q) > 80 || b.tag) tag('beam', b.id, `樑 ${fmtLen(b.width, set)}×${fmtLen(b.depth, set)}`, m, b.tag, m, COLOR.beam, upright(p, q));
     }
+    const boxOf = (ps: Pt[]) => {
+      const x = ps.map(k => k.x), y = ps.map(k => k.y), x0 = Math.min(...x), x1 = Math.max(...x), y0 = Math.min(...y), y1 = Math.max(...y);
+      return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: (x1 - x0) / 2, h: (y1 - y0) / 2 };
+    };
+    const turned = (c: Pt, w: number, h: number, ang: number) => ({ x: c.x, y: c.y, w: Math.abs(Math.cos(ang)) * w + Math.abs(Math.sin(ang)) * h, h: Math.abs(Math.sin(ang)) * w + Math.abs(Math.cos(ang)) * h });
+    const busy = [
+      ...plan.beams.map(b => { const e = boxOf([S(b.p1), S(b.p2)]), t = (b.width / 2) * v.s; return { ...e, w: Math.max(e.w, t), h: Math.max(e.h, t) }; }),
+      ...[...plan.columns, ...plan.furniture].map(c => turned(S(c), (c.w / 2) * v.s, (c.d / 2) * v.s, (c.rot * Math.PI) / 180)),
+      ...(o.hits ?? []).map(h => turned(h.at, h.hw, 8, h.ang)),
+    ];
     for (const r of shape.rooms) {
-      const p = S(r.at), xs = r.points.map(k => k.x);
+      let p = S(r.at);
+      const xs = r.points.map(k => k.x);
       if ((Math.max(...xs) - Math.min(...xs)) * v.s < 56) continue;
       const rows = [...(r.name ? [r.name] : []), ...fmtArea(set.areaBasis === 'net' ? r.net : r.center, set)];
+      g.font = `600 14px ${FONT}`;
+      const hw = Math.max(...rows.map(s => g.measureText(s).width)) / 2, hh = rows.length * 9 + 2;
+      if (!r.pin) {
+        // 沒擺過位置的面積文字：避開樑、柱、傢俱與其他文字，仍留在房間裡
+        const ring = r.points.map(S);
+        const spots = [0, 28, 56, 84, 112, 140].flatMap(k => (k ? [[0, k], [0, -k], [k, 0], [-k, 0], [k, k], [-k, k], [k, -k], [-k, -k]] : [[0, 0]])).map(([x, y]) => ({ x: p.x + x, y: p.y + y }));
+        p = spots.find(q => [-1, 1].every(i => [-1, 1].every(j => inside({ x: q.x + i * (hw + 4), y: q.y + j * hh }, ring)))
+          && !busy.some(b => Math.abs(b.x - q.x) < b.w + hw + 4 && Math.abs(b.y - q.y) < b.h + hh)) ?? p;
+      }
+      busy.push({ x: p.x, y: p.y, w: hw, h: hh });
+      o.hits?.push({ type: 'room', id: r.key, at: p, hw, ang: 0 });
       rows.forEach((s, i) => {
         const name = !!r.name && i === 0;
         text(s, p.x, p.y + (i - (rows.length - 1) / 2) * 18, name ? 15 : 13, COLOR.wall, name ? 700 : 500);
@@ -289,6 +326,16 @@ export function drawScene(g: CanvasRenderingContext2D, v: View, W: number, H: nu
   if (sel?.type === 'beam') { const b = plan.beams.find(k => k.id === sel.id); if (b) { handle(b.p1, 9, COLOR.accent); handle(b.p2, 9, COLOR.accent); } }
 
   if (sel?.type === 'dim') { const d = plan.dims.find(k => k.id === sel.id); if (d) { handle(d.p1, 7, COLOR.accent); handle(d.p2, 7, COLOR.accent); } }
+  if (sel && o.labels !== false && (sel.type === 'column' || sel.type === 'furniture')) {
+    // 選取的物件標出寬與深，放在功能鈕外側
+    const f = frameOf(plan, sel);
+    if (f) {
+      const w = { x: -f.u.y, y: f.u.x }, far = 44 / v.s, at = (i: number, j: number) => shift(shift(f.c, f.u, i * f.hw), w, j * f.hd);
+      const one = (a: Pt, b: Pt, n: Pt, len: number) => ruler({ type: 'dim', id: '', a, b, v: n, off: far, base: 0, len, auto: false }, COLOR.accent);
+      one(at(-1, -1), at(1, -1), { x: -w.x, y: -w.y }, f.hw * 2);
+      if (f.can.includes('rotate')) one(at(1, -1), at(1, 1), f.u, f.hd * 2);
+    }
+  }
   if (sel && o.labels !== false) {
     for (const h of handlesOf(plan, sel, v.s)) {
       if (o.held && o.held !== h.kind) continue;
@@ -346,7 +393,8 @@ export function drawScene(g: CanvasRenderingContext2D, v: View, W: number, H: nu
 }
 
 export function bounds(plan: Plan, under?: UnderData | null): [number, number, number, number] | null {
-  const ps = [...plan.nodes, ...plan.columns.flatMap(columnPolygon), ...plan.furniture.flatMap(furniturePolygon), ...plan.beams.flatMap(b => [b.p1, b.p2]), ...plan.dims.flatMap(d => [d.p1, d.p2]),
+  const ps = [...plan.nodes, ...plan.columns.flatMap(columnPolygon), ...plan.furniture.flatMap(furniturePolygon), ...plan.beams.flatMap(b => [b.p1, b.p2]), ...plan.dims.flatMap(d => { const l = dimLine(d); return [d.p1, d.p2, shift(l.a, l.v, l.off), shift(l.b, l.v, l.off)]; }),
+    ...linesOf({ ...plan, dims: [] }, shapeOf(plan, 'net'), 'net', 1, true).filter(l => !l.auto).flatMap(l => [shift(l.a, l.v, l.off), shift(l.b, l.v, l.off)]),
     ...(under && plan.underlay && !plan.underlay.hidden ? [[0, 0], [under.w, 0], [under.w, under.h], [0, under.h]].map(([x, y]) => underToWorld(plan.underlay!, x, y)) : [])];
   if (!ps.length) return null;
   const xs = ps.map(p => p.x), ys = ps.map(p => p.y);

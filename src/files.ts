@@ -2,13 +2,27 @@ import type { UnderData } from './core/trace';
 import { commit, getState, setState } from './store';
 
 /** 手機走系統的分享／儲存畫面，電腦直接下載 */
-export async function saveFile(file: File) {
-  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); return; } catch (e) { if ((e as Error).name === 'AbortError') return; }
+export async function saveFile(...files: File[]): Promise<boolean> {
+  const aborted = (e: unknown) => (e as Error).name === 'AbortError';
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files })) {
+    try { await navigator.share({ files }); return true; } catch (e) { if (aborted(e)) return false; }
   }
-  const url = URL.createObjectURL(file), a = document.createElement('a');
-  a.href = url; a.download = file.name; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  // 支援的瀏覽器可以自己選位置
+  const picker = (window as { showSaveFilePicker?: (o: object) => Promise<any> }).showSaveFilePicker;
+  if (picker && files.length === 1) {
+    try {
+      const w = await (await picker({ suggestedName: files[0].name })).createWritable();
+      await w.write(files[0]); await w.close();
+      return true;
+    } catch (e) { if (aborted(e)) return false; }
+  }
+  for (const file of files) {
+    const url = URL.createObjectURL(file), a = document.createElement('a');
+    a.href = url; a.download = file.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    if (files.length > 1) await new Promise(r => setTimeout(r, 300)); // 連續下載太快會被瀏覽器略過
+  }
+  return true;
 }
 export const safeName = (s: string) => s.replace(/[\\/:*?"<>|]/g, '_');
 

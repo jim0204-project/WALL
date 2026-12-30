@@ -31,9 +31,14 @@ export interface State {
   notice: string;
   /** 連結圖庫：'scan' 為掃描畫面，其他為等待確認的同步碼 */
   join: string | null;
+  /** 每張圖最後一次存成檔案時的版本（updatedAt） */
+  saved: Record<string, number>;
+  /** 電腦版的存檔資料夾；null 表示不是電腦版 */
+  saveFolder: string | null;
+  folderError: string;
 }
 
-export const K = { space: 'wall:space', sync: 'wall:sync', index: 'wall:index', last: 'wall:last', settings: 'wall:settings', project: (id: string) => `wall:p:${id}` };
+export const K = { space: 'wall:space', sync: 'wall:sync', index: 'wall:index', last: 'wall:last', settings: 'wall:settings', saved: 'wall:saved', files: 'wall:files', project: (id: string) => `wall:p:${id}` };
 
 export function read<T>(key: string): T | null {
   try { const s = localStorage.getItem(key); return s ? JSON.parse(s) as T : null; } catch { return null; }
@@ -58,6 +63,7 @@ function init(): State {
   return {
     project, projects, past: [], future: [], settings: { ...defaultSettings, ...saved },
     tool: project.plan.walls.length ? 'select' : 'wall', sel: null, chain: null, detach: false, saveError: false, sync: 'busy', mode: null, calib: null, under: null, notice: '', join: null,
+    saved: read<Record<string, number>>(K.saved) ?? {}, saveFolder: null, folderError: '',
   };
 }
 
@@ -68,6 +74,7 @@ export function setState(patch: Partial<State>) {
   state = { ...state, ...patch };
   subs.forEach(f => f());
 }
+export const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 export const useStore = <T>(pick: (s: State) => T): T =>
   useSyncExternalStore(f => { subs.add(f); return () => subs.delete(f); }, () => pick(state));
 
@@ -145,29 +152,52 @@ export function dropLocal(id: string) {
   else newProject();
 }
 
+export function markSaved(ps: Project[]) {
+  const saved = { ...state.saved, ...Object.fromEntries(ps.map(p => [p.id, p.updatedAt])) };
+  write(K.saved, saved);
+  setState({ saved });
+}
+
 /** 讀入 .wall 檔：逐項檢查，壞掉的項目捨棄 */
-export function importProject(text: string) {
+export function importProject(text: string): 'opened' | 'updated' | 'copy' | 'new' {
   const raw = JSON.parse(text);
   if (raw?.format !== 'wall' || !raw.plan) throw new Error('不是 W.A.L.L. 專案檔');
   const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
   const num = (...v: unknown[]) => v.every(n => typeof n === 'number' && Number.isFinite(n));
   const pt = (p: any) => p && num(p.x, p.y);
   const r = raw.plan;
+  const loose = (o: any) => { const k = { ...o }; if (!num(k.dim)) delete k.dim; if (!num(k.off)) delete k.off; if (!pt(k.tag)) delete k.tag; return k; };
   const nodes = list(r.nodes).filter(n => typeof n?.id === 'string' && pt(n));
   const ids = new Set(nodes.map(n => n.id));
   const plan = planarize({
     nodes,
-    walls: list(r.walls).filter(w => ids.has(w?.a) && ids.has(w?.b) && num(w.thickness, w.height)),
-    columns: list(r.columns).filter(c => pt(c) && num(c.w, c.d, c.rot, c.height)),
-    beams: list(r.beams).filter(b => pt(b?.p1) && pt(b?.p2) && num(b.width, b.depth, b.bottom)),
-    dims: list(r.dims).filter(d => pt(d?.p1) && pt(d?.p2)),
+    walls: list(r.walls).filter(w => ids.has(w?.a) && ids.has(w?.b) && num(w.thickness, w.height)).map(loose),
+    columns: list(r.columns).filter(c => pt(c) && num(c.w, c.d, c.rot, c.height)).map(loose),
+    beams: list(r.beams).filter(b => pt(b?.p1) && pt(b?.p2) && num(b.width, b.depth, b.bottom)).map(loose),
+    dims: list(r.dims).filter(d => pt(d?.p1) && pt(d?.p2)).map(loose),
     underlay: pt(r.underlay) && num(r.underlay.scale, r.underlay.rot, r.underlay.opacity) ? r.underlay : undefined,
     north: num(r.north) ? r.north : undefined,
     openings: list(r.openings).filter(o => typeof o?.wall === 'string' && (o.kind === 'door' || o.kind === 'window') && num(o.t, o.width, o.height, o.sill, o.flip)),
     furniture: list(r.furniture).filter(f => typeof f?.id === 'string' && itemOf(String(f.kind)) && pt(f) && num(f.w, f.d, f.h, f.rot) && Math.min(f.w, f.d, f.h) > 0),
     labels: list(r.labels).filter(l => pt(l) && typeof l.name === 'string'),
   });
+  // 同一張圖已經在 App 裡：內容一樣就直接打開；檔案較新就更新；檔案較舊則另開一份，不蓋掉現在的
+  const name = String(raw.name || '匯入的平面圖'), alias = read<Record<string, string>>(K.files) ?? {}, fileId = typeof raw.id === 'string' ? raw.id : '';
+  const mine = fileId ? loadProject(fileId) ?? (alias[fileId] ? loadProject(alias[fileId]) : null) : null;
+  if (mine) {
+    openProject(mine.id);
+    const text = (q: Plan) => JSON.stringify(Object.entries(q).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)));
+    if (text(mine.plan) === text(plan)) return 'opened';
+    if (num(raw.updatedAt) && raw.updatedAt > mine.updatedAt) {
+      setState({ past: [mine.plan] });
+      save({ ...mine, name, plan, updatedAt: Math.min(raw.updatedAt, Date.now()) });
+      return 'updated';
+    }
+  }
+  const id = uid();
   setState({ ...fresh, tool: 'select' });
-  save({ id: uid(), name: String(raw.name || '匯入的平面圖'), updatedAt: Date.now(), plan });
+  save({ id, name: mine ? `${name}（檔案版本）` : name, updatedAt: Date.now(), plan });
+  if (fileId && !mine) write(K.files, { ...alias, [fileId]: id });
+  return mine ? 'copy' : 'new';
 }
-export const exportText = (p: Project) => JSON.stringify({ format: 'wall', version: 1, name: p.name, plan: p.plan }, null, 1);
+export const exportText = (p: Project) => JSON.stringify({ format: 'wall', version: 1, id: p.id, name: p.name, updatedAt: p.updatedAt, plan: p.plan }, null, 1);

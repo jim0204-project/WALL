@@ -7,11 +7,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { filesOf, isDue } from './backup.mjs';
+import { adopt, listFiles, readOne, saveTo } from './files.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist'), PORT = Number(process.env.PORT) || 5566;
 const conf = process.env.WALL_CONFIG || path.join(root, '.local', 'config.json');
-let cfg = { cloud: '', folder: '', code: '', last: null };
+let cfg = { cloud: '', folder: '', code: '', last: null, saveFolder: '', names: {} };
 try { cfg = { ...cfg, ...JSON.parse(readFileSync(conf, 'utf8')) }; } catch { /* 第一次啟動 */ }
 const save = () => { mkdirSync(path.dirname(conf), { recursive: true }); writeFileSync(conf, JSON.stringify(cfg, null, 2)); };
 if (process.argv[2]) { cfg.cloud = new URL(process.argv[2]).origin; save(); }
@@ -79,7 +80,14 @@ const body = async (req, max = 1_100_000) => {
   return Buffer.concat(parts);
 };
 const json = (res, status, v) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(v)); };
-const status = () => ({ folder: cfg.folder, linked: !!(cfg.folder && cfg.code), cloud: !!cfg.cloud, url: cfg.cloud, last: cfg.last });
+const status = () => ({ folder: cfg.folder, linked: !!(cfg.folder && cfg.code), cloud: !!cfg.cloud, url: cfg.cloud, last: cfg.last, saveFolder: cfg.saveFolder });
+const usable = async v => {
+  const dir = String(v ?? '').trim().replace(/^"|"$/g, '');
+  if (!path.isAbsolute(dir)) throw new Error('請輸入完整路徑，例如 D:\\平面圖。');
+  try { await mkdir(dir, { recursive: true }); if (!(await stat(dir)).isDirectory()) throw 0; } catch { throw new Error('這個資料夾無法建立或寫入。'); }
+  return dir;
+};
+let queue = Promise.resolve(); // 存檔一個一個來，避免兩個分頁同時寫同一個檔
 
 http.createServer(async (req, res) => {
   try {
@@ -88,17 +96,31 @@ http.createServer(async (req, res) => {
     const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     if (p.startsWith('/local/')) {
       if (p === '/local/status' && req.method === 'GET') return json(res, 200, status());
+      if (p === '/local/files' && req.method === 'GET') return json(res, 200, { files: cfg.saveFolder ? await listFiles(cfg.saveFolder).catch(() => []) : [] });
       if (req.method !== 'POST' || req.headers['x-wall'] !== '1') return json(res, 403, { error: '不允許' });
-      const b = JSON.parse((await body(req)).toString() || '{}');
+      const b = JSON.parse((await body(req, 12_000_000)).toString() || '{}');
       if (p === '/local/folder') {
-        const dir = String(b.folder ?? '').trim().replace(/^"|"$/g, '');
-        if (!path.isAbsolute(dir)) return json(res, 400, { error: '請輸入完整路徑，例如 D:\\平面圖備份。' });
+        let dir;
         if (!/^[a-z2-7]{26}$/.test(b.code ?? '')) return json(res, 400, { error: '還沒有連上雲端，請先完成同步。' });
-        try { await mkdir(dir, { recursive: true }); if (!(await stat(dir)).isDirectory()) throw 0; } catch { return json(res, 400, { error: '這個資料夾無法建立或寫入。' }); }
+        try { dir = await usable(b.folder); } catch (e) { return json(res, 400, { error: e.message }); }
         Object.assign(cfg, { folder: dir, code: b.code });
         save();
         tick();
         return json(res, 200, status());
+      }
+      if (p === '/local/save-folder') {
+        try { cfg.saveFolder = await usable(b.folder); } catch (e) { return json(res, 400, { error: e.message }); }
+        cfg.names = {};
+        save();
+        return json(res, 200, status());
+      }
+      if (p === '/local/file-save' || p === '/local/file-read' || p === '/local/file-adopt') {
+        if (!cfg.saveFolder) return json(res, 400, { error: '請先設定存檔資料夾。' });
+        if (p === '/local/file-read') { try { return json(res, 200, { text: await readOne(cfg.saveFolder, b.file) }); } catch { return json(res, 400, { error: '這個檔案打不開。' }); } }
+        if (!/^[\w-]{6,64}$/.test(b.id ?? '') || (p === '/local/file-save' && typeof b.text !== 'string')) return json(res, 400, { error: '資料不完整。' });
+        const job = queue.then(() => (p === '/local/file-adopt' ? adopt(cfg.saveFolder, cfg.names, b.file, b.id) : saveTo(cfg.saveFolder, cfg.names, b)));
+        queue = job.catch(() => {});
+        try { const r = await job; save(); return json(res, 200, r ?? {}); } catch { return json(res, 500, { error: `無法寫入 ${cfg.saveFolder}` }); }
       }
       if (p === '/local/run') {
         if (!cfg.folder) return json(res, 400, { error: '請先設定備份資料夾。' });

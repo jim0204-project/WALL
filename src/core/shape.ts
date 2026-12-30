@@ -3,7 +3,7 @@ import { cross, dist, dot, nodeMap, project, sub, unit } from './geometry';
 
 /** 牆的四個角。l 側＝方向 a→b 的 (-dy, dx) 側，r 側為另一側 */
 export interface WallShape { wall: Wall; a: Pt; b: Pt; la: Pt; ra: Pt; lb: Pt; rb: Pt }
-export interface Room { key: string; points: Pt[]; net: number; center: number; at: Pt; name: string; labelId?: string }
+export interface Room { key: string; points: Pt[]; net: number; center: number; at: Pt; name: string; labelId?: string; pin?: boolean }
 export interface Corner { node: string; at: Pt; w1: string; w2: string; deg: number; from: number; sweep: number }
 export interface Shape { walls: WallShape[]; fillers: Pt[][]; rooms: Room[]; corners: Corner[] }
 
@@ -132,7 +132,7 @@ export function computeShape(plan: Plan, areaBasis: AreaBasis = 'net'): Shape {
     return {
       key: [...f.keys].sort()[0], points: f.net,
       net: f.an + (areaBasis === 'net' ? minus : 0), center: f.ac + (areaBasis === 'center' ? minus : 0),
-      at: labelPoint(f.net), name: label?.name ?? '', labelId: label?.id,
+      at: label?.pin && inside(label, f.net) ? { x: label.x, y: label.y } : labelPoint(f.net), name: label?.name ?? '', labelId: label?.id, pin: label?.pin,
     };
   });
   return { walls, fillers, rooms, corners };

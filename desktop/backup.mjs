@@ -12,5 +12,5 @@ export function isDue(config, lastOk, now) {
 /** 雲端專案 → 可直接在 App 開啟的 .wall 檔；檔名附上編號避免同名互蓋 */
 export const filesOf = projects => projects.map(p => ({
   name: `${p.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || '平面圖'}-${p.id.slice(-6)}.wall`,
-  text: JSON.stringify({ format: 'wall', version: 1, name: p.name, plan: JSON.parse(p.data) }, null, 1),
+  text: JSON.stringify({ format: 'wall', version: 1, id: p.id, name: p.name, updatedAt: p.updatedAt, plan: JSON.parse(p.data) }, null, 1),
 }));

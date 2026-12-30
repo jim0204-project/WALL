@@ -8,10 +8,11 @@ import { placeOpening, wallUnder } from './core/openings';
 import { addTraced, nearestVertex, segmentsIn, traceWalls } from './core/trace';
 import { furniturePolygon, itemOf, snapFurniture } from './core/furniture';
 import { angleOf, duplicate, frameOf, handlesOf, removeItem, resizeItem, rotateItem, snapTurn, type HandleKind } from './core/handles';
+import { dragDim, linesOf, newDimOffset } from './core/dims';
 import { loadUnder } from './files';
 import { snapOffset, snapPoint, type Snap } from './core/snap';
 import { fmtLen, UNIT_NAME } from './core/units';
-import { beamPolygon, bounds, columnPolygon, drawScene, shapeOf, toScreen, toWorld, type Draft, type Overlay, type View } from './render';
+import { beamPolygon, bounds, columnPolygon, drawScene, shapeOf, toScreen, toWorld, type Draft, type Label, type Overlay, type View } from './render';
 import { commit, getState, setState, updateSettings, useStore, type Selection } from './store';
 
 type Act =
@@ -20,6 +21,7 @@ type Act =
   | { kind: 'pan'; last: Pt; start: Pt; hit: Selection; moved: boolean }
   | { kind: 'drag'; start: Pt; world: Pt; hit: NonNullable<Selection>; end?: 'p1' | 'p2'; base: Plan; moved: boolean; loose?: string[]; copyOf?: NonNullable<Selection>; grab?: Pt }
   | { kind: 'handle'; fn: HandleKind; start: Pt; world: Pt; on: NonNullable<Selection>; base: Plan; moved: boolean }
+  | { kind: 'label'; start: Pt; world: Pt; hit: Label; base: Plan; moved: boolean }
   | { kind: 'pinch'; d: number; mid: Pt; view: View }
   | { kind: 'under'; world: Pt; base: Plan }
   | { kind: 'box'; from: Pt; to: Pt }
@@ -39,6 +41,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
   const finger = useRef<Pt | null>(null);
   const pointers = useRef(new Map<string, Pt>());
   const frame = useRef(0);
+  const labels = useRef<Label[]>([]);
   const fitted = useRef(false);
   const [readout, setReadout] = useState('');
   const { project: proj, settings, sel, chain, tool, under, mode, calib } = useStore(s => s);
@@ -60,7 +63,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
     };
     const plan = live.current ?? st.project.plan;
     g.setTransform(r, 0, 0, r, 0, 0);
-    drawScene(g, view.current, W, H, plan, st.settings, o);
+    drawScene(g, view.current, W, H, plan, st.settings, { ...o, hits: (labels.current = []) });
 
     // 放大鏡：手指會擋住端點，把附近畫面放大顯示在手指上方
     const f = finger.current;
@@ -166,6 +169,35 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
     return ends && Math.min(d(ends.p1), d(ends.p2)) < h.d ? undefined : h.k.kind;
   }
 
+  /** 尺寸與文字：點在數字上，或尺寸線附近 */
+  function labelAt(p: Pt, touch: boolean): Label | undefined {
+    const pad = touch ? 10 : 4;
+    return labels.current.map(l => {
+      const c = Math.cos(l.ang), s = Math.sin(l.ang), x = p.x - l.at.x, y = p.y - l.at.y, tall = l.type === 'room' ? 16 : 8;
+      const out = Math.max(Math.abs(x * c + y * s) - l.hw, Math.abs(y * c - x * s) - tall) - pad;
+      return { l, d: Math.min(out, l.line ? project(p, ...l.line).d - (touch ? 9 : 5) : Infinity) };
+    }).filter(e => e.d <= 0).sort((a, b) => a.d - b.d)[0]?.l;
+  }
+
+  function dragLabel(a: Extract<Act, { kind: 'label' }>, w: Pt, tol: number) {
+    const { base, hit } = a, d = sub(w, a.world), set = getState().settings, s = view.current.s, shape = shapeOf(base, set.areaBasis);
+    if (hit.type === 'wall' || hit.type === 'dim') {
+      const lines = linesOf(base, shape, set.lengthBasis, s, set.showDims), me = lines.find(l => l.type === hit.type && l.id === hit.id);
+      if (me) live.current = dragDim(base, lines, me, d, tol);
+    } else if (hit.type === 'room') {
+      const r = shape.rooms.find(k => k.key === hit.id), v = view.current, at = r && { x: v.x + hit.at.x / v.s + d.x, y: v.y + hit.at.y / v.s + d.y };
+      if (r && at && inside(at, r.points)) live.current = { ...base, labels: [...base.labels.filter(l => l.id !== r.labelId), { id: r.labelId ?? uid(), name: r.name, ...at, pin: true }] };
+    } else {
+      // 拖回原位附近就取消引線
+      const move = <T extends { id: string; tag?: Pt }>(list: T[]) => list.map(k => {
+        if (k.id !== hit.id) return k;
+        const tag = { x: Math.round((k.tag?.x ?? 0) + d.x), y: Math.round((k.tag?.y ?? 0) + d.y) };
+        return { ...k, tag: Math.hypot(tag.x, tag.y) * s < 14 ? undefined : tag };
+      });
+      live.current = hit.type === 'column' ? { ...base, columns: move(base.columns) } : { ...base, beams: move(base.beams) };
+    }
+  }
+
   function hitTest(p: Pt, touch: boolean): { sel: Selection; end?: 'p1' | 'p2' } {
     const { project: { plan }, settings: set, sel: cur } = getState();
     const v = view.current, w = toWorld(v, p), pad = (touch ? 12 : 6) / v.s;
@@ -187,7 +219,6 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
     for (const c of plan.columns) if (inside(w, columnPolygon(c)) || near(c, 12)) return { sel: { type: 'column', id: c.id } };
     const n = plan.nodes.filter(m => near(m, touch ? 17 : 10)).sort((a, b) => dist(a, w) - dist(b, w))[0];
     if (n) return { sel: { type: 'node', id: n.id } };
-    for (const d of plan.dims) if (project(w, d.p1, d.p2).d <= pad) return { sel: { type: 'dim', id: d.id } };
     // 疊在一起時（椅子在桌下）優先選目前選取的，再來是較小的
     const mine = (id: string) => cur?.type === 'furniture' && cur.id === id;
     const f = plan.furniture.filter(m => inside(w, furniturePolygon(m)) || near(m, touch ? 14 : 8))
@@ -244,7 +275,12 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
     if (fn) { act.current = { kind: 'handle', fn, start: p, world: w, on: st.sel!, base: plan, moved: false }; return; }
     if (st.tool === 'opening') { act.current = { kind: 'pan', last: p, start: p, hit: null, moved: false }; return; }
     if (st.tool === 'select' || st.tool === 'furniture') {
-      const h = hitTest(p, touch);
+      const h = hitTest(p, touch), text = labelAt(p, touch);
+      // 端點與門窗優先，其次才是文字；已選取的物件上方的文字不擋住拖曳
+      if (text && !h.end && h.sel?.type !== 'node' && !(h.sel && st.sel && h.sel.type === st.sel.type && h.sel.id === st.sel.id && h.sel.type !== text.type)) {
+        act.current = { kind: 'label', start: p, world: w, hit: text, base: plan, moved: false };
+        return;
+      }
       if (h.sel && h.sel.type !== 'room') act.current = { kind: 'drag', start: p, world: w, hit: h.sel, end: h.end, base: plan, moved: false };
       else act.current = { kind: 'pan', last: p, start: p, hit: h.sel, moved: false };
       return;
@@ -289,6 +325,10 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
       const v = view.current;
       view.current = { ...v, x: v.x - (p.x - a.last.x) / v.s, y: v.y - (p.y - a.last.y) / v.s };
       a.last = p;
+    } else if (a.kind === 'label') {
+      if (!a.moved && dist(p, a.start) < SLOP) return;
+      a.moved = true;
+      dragLabel(a, w, tol);
     } else if (a.kind === 'under') {
       const u = a.base.underlay!, d = sub(w, a.world);
       live.current = { ...a.base, underlay: { ...u, x: u.x + d.x, y: u.y + d.y } };
@@ -399,7 +439,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
       commit({ ...plan, beams: [...plan.beams, { id, p1, p2, ...set.beam }] });
       setState({ sel: { type: 'beam', id } });
     } else if (kind === 'dim') {
-      commit({ ...plan, dims: [...plan.dims, { id, p1, p2 }] });
+      commit({ ...plan, dims: [...plan.dims, { id, p1, p2, off: newDimOffset(p1, p2, shapeOf(plan, set.areaBasis).rooms, view.current.s, linesOf(plan, shapeOf(plan, set.areaBasis), set.lengthBasis, view.current.s, set.showDims)) }] });
       setState({ sel: { type: 'dim', id } });
     } else {
       const next = addWall(plan, p1, p2, set.wallThickness, set.wallHeight);
@@ -475,6 +515,9 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
         else setState({ chain: { x: a.origin.x, y: a.origin.y }, sel: null });
       }
     } else if (a.kind === 'handle') finishHandle(a);
+    else if (a.kind === 'label') {
+      if (a.moved) { if (live.current) commit(live.current); } else setState({ sel: { type: a.hit.type, id: a.hit.id }, detach: false });
+    }
     else if (a.kind === 'drag') {
       a.copyOf = live.current ? undefined : a.copyOf;
       if (!a.moved) setState({ sel: a.hit, detach: false });

@@ -3,18 +3,21 @@ import type { SunSettings } from './sun';
 // 所有座標與尺寸一律以公釐儲存；y 軸向下（與螢幕相同）
 export interface Pt { x: number; y: number }
 export interface Node extends Pt { id: string }
-export interface Wall { id: string; a: string; b: string; thickness: number; height: number }
+/** dim：尺寸線離牆心多遠（a→b 的 (-dy, dx) 側為正）；沒有就自動放 */
+export interface Wall { id: string; a: string; b: string; thickness: number; height: number; dim?: number }
 export interface Column extends Pt {
   id: string; shape: 'rect' | 'round'; w: number; d: number; rot: number; height: number;
+  /** 文字拉離預設位置的距離 */
+  tag?: Pt;
 }
-export interface Beam { id: string; p1: Pt; p2: Pt; width: number; depth: number; bottom: number }
+export interface Beam { id: string; p1: Pt; p2: Pt; width: number; depth: number; bottom: number; tag?: Pt }
 /** 門窗：依附在牆上，t 為中心點沿牆 a→b 的比例；flip 0–3 為開向 */
 export interface Opening { id: string; wall: string; t: number; kind: 'door' | 'window'; width: number; height: number; sill: number; flip: number }
 /** 傢俱：x、y 為中心，w 為總寬；rot 為 0 時背面朝上 */
 export interface Furniture extends Pt { id: string; kind: string; w: number; d: number; h: number; rot: number; flip?: boolean }
-export interface Dim { id: string; p1: Pt; p2: Pt }
+export interface Dim { id: string; p1: Pt; p2: Pt; off?: number }
 /** 空間名稱：以點定位，落在哪個空間就屬於哪個空間 */
-export interface RoomLabel extends Pt { id: string; name: string }
+export interface RoomLabel extends Pt { id: string; name: string; /** 文字由使用者擺放 */ pin?: boolean }
 
 /** 底圖的擺放方式；線條本身只存在匯入它的裝置上，以檔名對應 */
 export interface Underlay extends Pt { name: string; scale: number; rot: number; opacity: number; hidden?: boolean; off?: string[] }

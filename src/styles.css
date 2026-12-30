@@ -24,7 +24,9 @@ h1, h2, h3, p { margin: 0; }
 .btn { height: 44px; padding: 0 14px; border-radius: 10px; background: var(--navy); font-weight: 600; }
 .btn.icon { width: 44px; padding: 0; display: grid; place-items: center; }
 .btn.primary { background: var(--accent); color: #2b1d00; }
-.btn.name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.btn.name { min-width: 0; display: flex; align-items: center; gap: 8px; }
+.btn.name span { overflow: hidden; text-overflow: ellipsis; }
+.btn.name svg { flex: none; }
 .warn { position: absolute; top: calc(var(--top) + 108px); left: 10px; right: 10px; padding: 10px 14px; border-radius: 10px; background: #7d1d16; }
 
 .bottom { position: absolute; left: 0; right: 0; bottom: 0; pointer-events: none; display: flex; flex-direction: column; align-items: center; }
@@ -77,6 +79,7 @@ h1, h2, h3, p { margin: 0; }
 .list { list-style: none; margin: 0; padding: 0; }
 .list li { display: flex; align-items: center; border-top: 1px solid var(--line); }
 .list .open { flex: 1; min-width: 0; text-align: left; padding: 10px 0; display: grid; gap: 2px; }
+.list .now b { color: var(--accent); }
 .list b { overflow: hidden; text-overflow: ellipsis; }
 .list small { color: var(--soft); }
 

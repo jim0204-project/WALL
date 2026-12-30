@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { LengthUnit, Settings } from './core/types';
+import type { LengthUnit, Project, Settings } from './core/types';
 import { angleBetween, deleteWall, dist, nodeMap, otherEnd, setAngle, stretchWall, sub, uid, wallsAt } from './core/geometry';
 import { againstWall, CATALOG, GROUPS, itemOf, KINDS, newFurniture, resizeFurniture, partPolygon, partsOf, type FurnitureKind } from './core/furniture';
 import { viewCenter } from './Editor';
+import { setFolder } from './folder';
+import { local } from './local';
 import { removeUnder, safeName, saveFile } from './files';
 import { BackupPanel, Snapshots, SyncPanel } from './SyncPanel';
 import { wallLength } from './core/shape';
 import { editLen, fmtArea, fmtLen, parseLen, UNIT_NAME } from './core/units';
 import { shapeOf } from './render';
 import {
-  commit, deleteProject, exportText, getState, importProject, newProject, openProject, renameProject, setState, updateSettings, useStore,
+  commit, deleteProject, exportText, getState, importProject, loadProject, markSaved, newProject, openProject, renameProject, setState, updateSettings, useStore,
 } from './store';
 
 /** 數字欄位：按完成或離開時套用；看不懂或超出範圍就還原 */
@@ -218,7 +220,7 @@ export function Inspector({ fixed, setFixed, turn, setTurn }: {
   const rename = (name: string) => {
     if (name === r.name) return;
     const labels = plan.labels.filter(l => l.id !== r.labelId);
-    commit({ ...plan, labels: name ? [...labels, { id: uid(), x: r.at.x, y: r.at.y, name }] : labels });
+    commit({ ...plan, labels: name || r.pin ? [...labels, { id: uid(), x: r.at.x, y: r.at.y, name, ...(r.pin ? { pin: true } : {}) }] : labels });
   };
   return wrap(`空間　${fmtArea(settings.areaBasis === 'net' ? r.net : r.center, settings).join('　')}`,
     <NameField key={r.key + r.name} name={r.name} onSet={rename} />);
@@ -334,10 +336,43 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
   );
 }
 
-const exportFile = () => { const p = getState().project; return saveFile(new File([exportText(p)], `${safeName(p.name)}.wall`, { type: 'application/json' })); };
+const asFile = (p: Project) => new File([exportText(p)], `${safeName(p.name)}.wall`, { type: 'application/json' });
+/** 存成檔案；手機由系統畫面選位置（iCloud 雲碟、Google 雲端硬碟、我的 iPhone） */
+async function saveProjects(ids: string[]) {
+  const ps = ids.map(id => (id === getState().project.id ? getState().project : loadProject(id))).filter(p => p !== null), used = new Set<string>();
+  const files = ps.map(p => {
+    let f = asFile(p);
+    for (let n = 2; used.has(f.name); n++) f = new File([f], `${safeName(p.name)} (${n}).wall`, { type: f.type });
+    used.add(f.name);
+    return f;
+  });
+  if (files.length && await saveFile(...files)) markSaved(ps);
+}
+const when = (t: number) => new Date(t).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' });
+const OPENED = { opened: '', updated: '檔案比較新，已更新這張圖。', copy: '檔案比 App 裡的舊，已另開一份「檔案版本」，原本的圖沒有動。', new: '' };
+
+/** 電腦版：指定存檔資料夾，並打開裡面的檔案 */
+function FolderPanel({ onOpen }: { onOpen: (text: string, file: string) => void }) {
+  const { saveFolder, folderError, projects, saved } = useStore(s => s);
+  const [folder, setText] = useState(saveFolder ?? ''), [msg, setMsg] = useState(''), [list, setList] = useState<{ file: string; id: string; name: string; updatedAt: number }[]>([]);
+  useEffect(() => setText(saveFolder ?? ''), [saveFolder]);
+  useEffect(() => { if (saveFolder) local('files').then(r => setList(r.files), () => setList([])); }, [saveFolder, saved]);
+  const apply = async () => { try { setMsg(''); await setFolder(folder); } catch (e) { setMsg((e as Error).message || '設定失敗。'); } };
+  const others = list.filter(f => !projects.some(p => p.id === f.id && p.updatedAt >= f.updatedAt));
+  return <>
+    <h3>存檔資料夾</h3>
+    <label className="field"><span>平面圖會自動存成檔案，放在這個資料夾</span><span className="box">
+      <input value={folder} placeholder="例如 D:\\平面圖" onChange={e => setText(e.target.value)} onKeyDown={e => e.stopPropagation()} />
+      <button className="text" disabled={!folder.trim() || folder.trim() === saveFolder} onClick={apply}>套用</button></span></label>
+    {(msg || folderError) && <p className="note bad" role="alert">{msg || `存檔失敗：${folderError}`}</p>}
+    {saveFolder && !folderError && <p className="note">每張圖一個檔，修改後會自動更新。在 App 裡刪除圖時，資料夾裡的檔案會留著。</p>}
+    {others.length > 0 && <><p className="note">資料夾裡的其他檔案</p><ul className="list">{others.map(f => <li key={f.file}>
+      <button className="open" onClick={async () => { try { onOpen((await local('file-read', { file: f.file })).text, f.file); } catch (e) { setMsg((e as Error).message || '這個檔案打不開。'); } }}><b>{f.file.replace(/\.wall$/i, '')}</b><small>{when(f.updatedAt)}</small></button></li>)}</ul></>}
+  </>;
+}
 
 export function ProjectsPage({ onClose, onImport }: { onClose: () => void; onImport: (f: File) => void }) {
-  const { project, projects, settings } = useStore(s => s);
+  const { project, projects, settings, saved, saveFolder } = useStore(s => s);
   const [name, setName] = useState(project.name);
   const [ask, setAsk] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -345,42 +380,58 @@ export function ProjectsPage({ onClose, onImport }: { onClose: () => void; onImp
   useEffect(() => setName(project.name), [project.id, project.name]);
   const rooms = shapeOf(project.plan, settings.areaBasis).rooms;
   const total = rooms.reduce((s, r) => s + (settings.areaBasis === 'net' ? r.net : r.center), 0);
+  const pc = saveFolder !== null, unsaved = projects.filter(p => saved[p.id] !== p.updatedAt);
+  const open = (texts: string[], file?: string) => {
+    let bad = 0, note = '';
+    for (const t of texts) try {
+      const r = importProject(t);
+      note = OPENED[r] || note;
+      if (file && r === 'new') local('file-adopt', { file, id: getState().project.id }).catch(() => {});
+    } catch { bad++; }
+    if (note) setState({ notice: note });
+    if (bad) setError(`${texts.length > 1 ? `有 ${bad} 個檔案` : '這個檔案'}打不開。請選擇由 W.A.L.L. 存的 .wall 檔。`);
+    else onClose();
+  };
+  const status = (p: { id: string; updatedAt: number }) => (saved[p.id] === p.updatedAt ? '已存檔' : saved[p.id] ? '有修改還沒存檔' : '還沒存成檔案');
   return (
-    <Page title="專案" onClose={onClose}>
-      <label className="field"><span>目前的平面圖</span><span className="box">
-        <input value={name} maxLength={40} onChange={e => setName(e.target.value)} onKeyDown={e => e.stopPropagation()}
-          onBlur={() => { const n = name.trim(); if (n && n !== project.name) renameProject(n); else setName(project.name); }} /></span></label>
-      <p className="note">{rooms.length} 個空間，合計 {fmtArea(total, settings).join('，')}</p>
+    <Page title="我的平面圖" onClose={onClose}>
       <div className="chips">
+        <button className="chip" aria-pressed="true" onClick={() => { newProject(); onClose(); }}>新增平面圖</button>
+        <button className="chip" onClick={() => input.current!.click()}>開啟檔案</button>
         <button className="chip" onClick={() => cad.current!.click()}>匯入 CAD 或 3D 檔</button>
-        <button className="chip" onClick={exportFile}>輸出專案檔</button>
-        <button className="chip" onClick={() => input.current!.click()}>開啟專案檔</button>
-        <button className="chip" onClick={() => { newProject(); onClose(); }}>新增平面圖</button>
       </div>
       <input ref={cad} type="file" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onImport(f); }} />
-      <p className="note">可開 DXF、DWG、SKP、GLB、OBJ、STL、DAE。匯入的檔案只留在這台裝置。輸出時在系統畫面選 iCloud 雲碟或 Google 雲端硬碟。</p>
-      <input ref={input} type="file" hidden onChange={async e => {
-        const f = e.target.files?.[0];
+      <input ref={input} type="file" multiple hidden onChange={async e => {
+        const fs = [...(e.target.files ?? [])];
         e.target.value = '';
-        if (!f) return;
-        try { importProject(await f.text()); onClose(); } catch { setError('這個檔案打不開。請選擇由 W.A.L.L. 輸出的 .wall 檔。'); }
+        setError('');
+        if (fs.length) open(await Promise.all(fs.map(f => f.text())));
       }} />
       {error && <p className="note bad" role="alert">{error}</p>}
-      <SyncPanel />
-      <h3>平面圖</h3>
       <ul className="list">
         {projects.map(p => (
-          <li key={p.id}>
-            <button className="open" onClick={() => { openProject(p.id); onClose(); }}>
-              <b>{p.name}</b><small>{new Date(p.updatedAt).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' })}</small>
+          <li key={p.id} className={p.id === project.id ? 'now' : undefined}>
+            <button className="open" onClick={() => { if (p.id !== project.id) openProject(p.id); onClose(); }}>
+              <b>{p.name}</b><small>{p.id === project.id && '編輯中　'}{when(p.updatedAt)}{(!pc || saveFolder) && `　${status(p)}`}</small>
             </button>
             {ask === p.id
               ? <><button className="text danger" onClick={() => { deleteProject(p.id); setAsk(null); }}>確定刪除</button><button className="text" onClick={() => setAsk(null)}>取消</button></>
-              : <button className="text danger" onClick={() => setAsk(p.id)}>刪除</button>}
+              : <>{!pc && <button className="text" onClick={() => saveProjects([p.id])}>存檔</button>}<button className="text danger" onClick={() => setAsk(p.id)}>刪除</button></>}
           </li>
         ))}
-        {!projects.length && <li className="note">畫下第一道牆後會自動存檔。</li>}
+        {!projects.length && <li className="note">每個房源可以各開一張平面圖。畫下第一道牆後會自動出現在這裡。</li>}
       </ul>
+      <label className="field"><span>編輯中的平面圖名稱</span><span className="box">
+        <input value={name} maxLength={40} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur(); e.stopPropagation(); }}
+          onBlur={() => { const n = name.trim(); if (n && n !== project.name) renameProject(n); else setName(project.name); }} /></span></label>
+      <p className="note">{rooms.length} 個空間，合計 {fmtArea(total, settings).join('，')}</p>
+      {pc ? <FolderPanel onOpen={(t, file) => open([t], file)} /> : <>
+        <h3>存到手機或雲端硬碟</h3>
+        <p className="note">按「存檔」後選「儲存到檔案」，就能放到 iCloud 雲碟、Google 雲端硬碟或手機裡。之後按「開啟檔案」隨時打開。平常畫的內容也會自動留在 App 裡。</p>
+        {unsaved.length > 1 && <div className="chips"><button className="chip" onClick={() => saveProjects(unsaved.map(p => p.id))}>一次存 {unsaved.length} 張還沒存的圖</button></div>}
+      </>}
+      <p className="note">匯入可開 DXF、DWG、SKP、GLB、OBJ、STL、DAE，原檔只留在這台裝置。</p>
+      <SyncPanel />
       <Snapshots />
     </Page>
   );
