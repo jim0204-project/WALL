@@ -1,12 +1,10 @@
 {
-  "version": "1.2.0",
+  "version": "1.2.1",
   "date": "2026-12-31",
   "notes": [
-    "畫牆時點下起點後，可以直接輸入長度與角度",
-    "台尺的英文改為 Taiwan foot"
+    "畫牆時輸入的長度改為淨尺寸，接上轉角後標註仍是輸入的數字"
   ],
   "en": [
-    "After setting a wall's start point, you can type its length and angle",
-    "The Taiwanese length unit is now called Taiwan foot"
+    "The length you type for a wall is now its clear length, and stays that way after you add corners"
   ]
 }
