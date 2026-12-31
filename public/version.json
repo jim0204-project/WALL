@@ -1,12 +1,12 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "date": "2026-12-31",
   "notes": [
-    "新增英文介面，在設定頁最上方切換",
-    "直放的傢俱名稱改沿著傢俱寫，不再超出框線"
+    "畫牆時點下起點後，可以直接輸入長度與角度",
+    "台尺的英文改為 Taiwan foot"
   ],
   "en": [
-    "English interface: switch at the top of Settings",
-    "Names on narrow furniture now run along it instead of spilling over"
+    "After setting a wall's start point, you can type its length and angle",
+    "The Taiwanese length unit is now called Taiwan foot"
   ]
 }

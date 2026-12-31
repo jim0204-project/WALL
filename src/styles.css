@@ -17,8 +17,13 @@ h1, h2, h3, p { margin: 0; }
 .canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; cursor: crosshair; outline: none; }
 .readout {
   position: absolute; top: calc(var(--top) + 64px); left: 50%; transform: translateX(-50%); padding: 7px 14px; border-radius: 8px;
-  background: var(--navy); font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; white-space: nowrap; max-width: 94vw;
+  background: var(--navy); font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; width: max-content; max-width: 94vw; text-align: center;
 }
+.line { position: absolute; width: 270px; display: grid; grid-template-columns: 3fr 2fr; gap: 8px; padding: 6px 8px 8px; border-radius: 10px; background: var(--navy2); pointer-events: none; }
+.line .on .box { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.line output { flex: 1; min-width: 0; font-size: 16px; font-variant-numeric: tabular-nums; }
+.line .typed { color: var(--accent); font-weight: 700; }
+.line.touch { top: calc(var(--top) + 110px); left: 10px; right: 10px; width: auto; max-width: 420px; margin: 0 auto; grid-template-columns: 3fr 2fr auto; align-items: end; pointer-events: auto; }
 .topbar { position: absolute; top: calc(var(--top) + 8px); left: 10px; right: 10px; display: flex; gap: 8px; align-items: center; pointer-events: none; }
 .topbar > button { pointer-events: auto; }
 .btn { height: 44px; padding: 0 14px; border-radius: 10px; background: var(--navy); font-weight: 600; }
@@ -36,7 +41,7 @@ h1, h2, h3, p { margin: 0; }
 .tools { display: flex; background: var(--navy); padding: 6px 6px calc(6px + var(--bot)); }
 .tools button { flex: 1 0 auto; padding: 0 3px; min-height: 54px; display: grid; justify-items: center; align-content: center; gap: 2px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--soft); }
 .tools button[aria-pressed=true] { background: var(--accent); color: #2b1d00; }
-@media (max-width: 400px) { .tools { padding-inline: 3px; } .tools button { font-size: 11px; } }
+@media (max-width: 400px) { .box { padding: 0 5px !important; } .box em { font-size: 10.5px !important; } .tools { padding-inline: 3px; } .tools button { font-size: 11px; } }
 
 .sheet { background: var(--navy2); padding: 8px 14px 12px; border-radius: 14px 14px 0 0; display: grid; gap: 10px; }
 .bottom .sheet { transform: translateY(calc(-1 * max(0px, var(--kb) - 66px - var(--bot)))); }
@@ -56,7 +61,7 @@ h1, h2, h3, p { margin: 0; }
 .bad .box { border-color: var(--danger); }
 .box input { flex: 1; min-width: 0; width: 100%; background: none; border: 0; outline: 0; font-size: 16px; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
 .box input::placeholder { color: #8fb0ea; }
-.box em { font-style: normal; font-size: 12px; color: var(--soft); white-space: nowrap; }
+.box em { font-style: normal; font-size: 12px; line-height: 1.15; color: var(--soft); width: min-content; word-break: keep-all; text-align: right; }
 .seg { display: flex; border-radius: 9px; background: var(--navy); border: 1px solid var(--line); padding: 2px; }
 .seg button { flex: 1; min-height: 38px; padding: 0 4px; border-radius: 7px; font-size: 14px; color: var(--soft); }
 .seg button[aria-pressed=true] { background: #fff; color: var(--navy); font-weight: 700; }

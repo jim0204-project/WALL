@@ -29,7 +29,7 @@ Draw architectural floor plans on your phone, see them in 3D with one tap, and c
 
 ## What it does
 
-- **Walls**: drag to draw, with thickness and height. Walls join and split by themselves, and corners can be set to any angle.
+- **Walls**: drag to draw or type the length and angle, and set thickness and height. Walls join and split by themselves, and corners can be set to any angle.
 - **Doors, windows, columns, beams and furniture**: place, resize, rotate and copy with corner handles.
 - **Dimensions and areas**: engineering-style dimension lines you can pull away from the object. Lengths in cm, m, mm or Taiwanese feet; areas in m² or ping.
 - **3D preview**: one tap, with a compass and natural light by place, season and time of day.

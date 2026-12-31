@@ -43,7 +43,9 @@ export const en: Record<string, string> = {
 
   // 畫圖時的提示
   '在畫面上拖曳，拉出第一道牆': 'Drag to draw your first wall',
-  '拖曳或點一下決定終點': 'Drag or tap to set the end point',
+  '拖曳或點一下決定終點，也可以輸入長度與角度': 'Tap the end point, or enter it below',
+  '點一下決定終點，或輸入長度，按 Tab 換角度，按 Enter 完成': 'Click the end point, or type a length, press Tab for the angle and Enter to finish',
+  '畫牆': 'Draw',
   '點牆放置門窗': 'Tap a wall to add a door or window',
   '請點在牆上放置門窗': 'Tap on a wall to add a door or window',
   '剛畫的牆 {a}': 'New wall {a}',
@@ -145,7 +147,7 @@ export const en: Record<string, string> = {
 
   // 設定
   '單位': 'Units',
-  '公分': 'cm', '公尺': 'm', '公釐': 'mm', '台尺': 'chi', '英吋': 'in',
+  '公分': 'cm', '公尺': 'm', '公釐': 'mm', '台尺': 'Taiwan foot', '英吋': 'in',
   '面積': 'Area',
   '平方公尺': 'm²',
   '坪': 'ping',

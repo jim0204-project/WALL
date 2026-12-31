@@ -1,5 +1,5 @@
 import { tr } from './core/i18n';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Plan, Pt } from './core/types';
 import {
   addWall, detachEnd, dissolve, dist, dot, lerp, moveNodes, nodeMap, planarize, project, straightRun, sub, uid, unit, wallsAt,
@@ -12,7 +12,8 @@ import { angleOf, duplicate, frameOf, handlesOf, removeItem, resizeItem, rotateI
 import { dragDim, linesOf, newDimOffset } from './core/dims';
 import { loadUnder } from './files';
 import { snapOffset, snapPoint, type Snap } from './core/snap';
-import { fmtLen, UNIT_NAME } from './core/units';
+import { degOf, lineEnd, parseDeg } from './core/line';
+import { fmtLen, parseLen, UNIT_NAME } from './core/units';
 import { beamPolygon, bounds, columnPolygon, drawScene, shapeOf, toScreen, toWorld, type Draft, type Label, type Overlay, type View } from './render';
 import { commit, getState, setState, updateSettings, useStore, type Selection } from './store';
 
@@ -28,12 +29,16 @@ type Act =
   | { kind: 'box'; from: Pt; to: Pt }
   | { kind: 'idle' };
 
+/** 正在拉的牆：len、deg 是使用者打的字，空白就跟著游標 */
+interface Line { from: Pt; len: string; deg: string; on: 'len' | 'deg'; used: boolean }
+const newLine = (from: Pt): Line => ({ from, len: '', deg: '', on: 'len', used: false });
+
 const SLOP = 7;
 
 /** 目前畫面中央（避開下方面板）對應的平面位置，新傢俱放在這裡 */
 export let viewCenter = (): Pt => ({ x: 0, y: 0 });
 
-export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string; fitKey: number }) {
+export function Editor({ fixed, turn, fitKey, covered }: { fixed?: string; turn?: string; fitKey: number; covered: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const view = useRef<View>({ x: -800, y: -1200, s: 0.07 });
   const act = useRef<Act | null>(null);
@@ -44,6 +49,12 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
   const frame = useRef(0);
   const labels = useRef<Label[]>([]);
   const fitted = useRef(false);
+  const line = useRef<Line | null>(null);
+  const aim = useRef<Snap | null>(null);
+  const mouse = useRef<Pt | null>(null); // 滑鼠在畫布上的位置；用手指時是 null
+  const hidden = useRef(covered);
+  hidden.current = covered;
+  const [, tick] = useState(0);
   const [readout, setReadout] = useState('');
   const { project: proj, settings, sel, chain, tool, under, mode, calib } = useStore(s => s);
   const extra = useRef({ fixed, turn });
@@ -59,7 +70,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
     const a = act.current;
     const o: Overlay = {
       sel: st.sel, held: a?.kind === 'handle' && a.moved ? a.fn : undefined, chain: st.tool === 'wall' ? st.chain : null, snap: snap.current,
-      draft: a?.kind === 'draw' && a.draft ? a.draft : st.calib ? { kind: 'dim', from: st.calib.from, to: st.calib.to, width: 0 } : undefined,
+      draft: a?.kind === 'draw' && a.draft ? a.draft : line.current && aim.current ? { kind: 'wall', from: line.current.from, to: aim.current, width: st.settings.wallThickness } : st.calib ? { kind: 'dim', from: st.calib.from, to: st.calib.to, width: 0 } : undefined,
       under: st.under, box: a?.kind === 'box' ? [a.from, a.to] : undefined, ...extra.current,
     };
     const plan = live.current ?? st.project.plan;
@@ -97,6 +108,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
 
   useEffect(redraw, [proj, settings, sel, chain, tool, fixed, turn, under, mode, calib]);
   useEffect(fit, [proj.id, fitKey, !!under]);
+  useEffect(syncLine, [chain, tool]);
   useEffect(() => {
     viewCenter = () => { const el = canvas.current!; return toWorld(view.current, { x: el.clientWidth / 2, y: el.clientHeight * 0.4 }); };
   }, []);
@@ -133,10 +145,12 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
       e.preventDefault();
       const r = canvas.current!.getBoundingClientRect();
       zoom({ x: e.clientX - r.left, y: e.clientY - r.top }, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)));
+      if (line.current) track();
     };
     const el = canvas.current!;
     el.addEventListener('wheel', wheel, { passive: false });
-    return () => { ro.disconnect(); el.removeEventListener('wheel', wheel); cancelAnimationFrame(frame.current); frame.current = 0; };
+    window.addEventListener('keydown', typeLine, true);
+    return () => { window.removeEventListener('keydown', typeLine, true); ro.disconnect(); el.removeEventListener('wheel', wheel); cancelAnimationFrame(frame.current); frame.current = 0; };
   }, []);
 
   function zoom(at: Pt, k: number) {
@@ -235,16 +249,66 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
 
   const say = (a: Pt, b: Pt) => {
     const s = getState().settings;
-    let deg = Math.atan2(a.y - b.y, b.x - a.x) * 180 / Math.PI;
-    if (deg < -0.05) deg += 360;
-    setReadout(`${fmtLen(dist(a, b), s)} ${tr(UNIT_NAME[s.lengthUnit])}${tr('　')}${Math.abs(deg).toFixed(1)}°`);
+    setReadout(`${fmtLen(dist(a, b), s, true)}${tr('　')}${degOf(a, b).toFixed(1)}°`);
   };
+
+  /** 拉牆的終點：打過的長度與角度固定，其餘跟著 p（畫面位置） */
+  function endOf(l: Line, p: Pt | null, tol: number): Snap | null {
+    const { project: { plan }, settings: s } = getState(), raw = p && toWorld(view.current, p);
+    return lineEnd(plan, l.from, raw && snapTo(plan, raw, tol, l.from), raw, parseLen(l.len, s.lengthUnit), parseDeg(l.deg), s.grid);
+  }
+  /** 游標、輸入的數字或縮放改變後，重算正在拉的牆 */
+  function track() {
+    const l = line.current, a = act.current;
+    aim.current = l && endOf(l, mouse.current, tolOf(false));
+    if (l) snap.current = aim.current ?? undefined;
+    if (aim.current && a?.kind === 'draw' && a.draft?.kind === 'wall') a.draft.to = aim.current;
+    tick(n => n + 1);
+    redraw();
+  }
+  function syncLine() {
+    const { chain: from, tool: t } = getState();
+    if (t !== 'wall' || !from) { if (!line.current) return; line.current = null; snap.current = undefined; } else if (line.current?.from !== from) line.current = newLine(from);
+    track();
+  }
+  /** 用輸入的數字畫出這道牆 */
+  function enterLine() {
+    const l = line.current, to = aim.current, held = act.current?.kind === 'draw';
+    if (!l || !to || dist(l.from, to) < 10) return;
+    finishLine('wall', l.from, to);
+    reset();
+    if (held) act.current = { kind: 'idle' };
+    // 終點在畫面外時，把圖移到看得見的地方
+    const el = canvas.current!, v = view.current, q = toScreen(v, to), into = (k: number, low: number, high: number) => (k < low ? k - low : k > high ? k - high : 0);
+    view.current = { ...v, x: v.x + into(q.x, 60, el.clientWidth - 60) / v.s, y: v.y + into(q.y, 170, Math.max(200, el.clientHeight - 300)) / v.s };
+    track();
+  }
+  /** 用滑鼠拉牆時直接打數字：不必先點輸入框，中文輸入法也不會攔走數字 */
+  function typeLine(e: KeyboardEvent) {
+    const l = line.current;
+    if (!l || !mouse.current || hidden.current || e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement) return;
+    const c = /^[\d.]$/.test(e.key) || (e.key === '-' && l.on === 'deg') ? e.key : e.key === 'Process' ? /^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1] : undefined;
+    const typed = !!(l.len || l.deg);
+    if (c) {
+      const t = l[l.on];
+      if (t.length < 8 && !(c === '.' && t.includes('.')) && !(c === '-' && t)) l[l.on] = t + c;
+      l.used = true;
+    } else if (e.key === 'Backspace' && l.used) l[l.on] = l[l.on].slice(0, -1);
+    else if (e.key === 'Tab') l.on = l.on === 'len' ? 'deg' : 'len';
+    else if (e.key === 'Escape' && typed) Object.assign(l, { len: '', deg: '', on: 'len' });
+    else if (e.key !== 'Enter' || !typed) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.key === 'Enter') enterLine(); else track();
+  }
 
   function reset() {
     // 複製到一半被取消（例如改成兩指縮放）時，選取回到原件
     if (act.current?.kind === 'drag' && act.current.copyOf) setState({ sel: act.current.copyOf });
     act.current = null; live.current = null; snap.current = undefined; finger.current = null;
     setReadout('');
+    if (line.current && line.current.from !== getState().chain) line.current = null;
+    syncLine();
     redraw();
   }
 
@@ -262,6 +326,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
     if (pointers.current.size > 2 || act.current) return;
     const st = getState(), plan = st.project.plan, w = toWorld(view.current, p), tol = tolOf(touch);
     finger.current = touch ? p : null;
+    mouse.current = touch ? null : p;
 
     if (e.button === 1 || e.button === 2) { act.current = { kind: 'pan', last: p, start: p, hit: st.sel, moved: true }; return; }
     if (st.mode === 'move') { act.current = { kind: 'under', world: w, base: plan }; return; }
@@ -300,9 +365,11 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
   function move(e: React.PointerEvent) {
     const id = String(e.pointerId), p = local(e), touch = e.pointerType !== 'mouse';
     const st = getState(), a = act.current;
+    if (!touch) mouse.current = p;
     if (!pointers.current.has(id)) {
+      if (line.current && !touch) { track(); return; }
       if (st.tool !== 'select' && st.tool !== 'opening' && st.tool !== 'furniture' && !st.mode && !touch) {
-        snap.current = snapTo(st.project.plan, toWorld(view.current, p), tolOf(false), st.tool === 'wall' && st.chain ? st.chain : undefined);
+        snap.current = snapTo(st.project.plan, toWorld(view.current, p), tolOf(false));
         redraw();
       }
       return;
@@ -341,6 +408,14 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
       if (!a.draft && dist(p, a.start) < SLOP) return;
       const kind = st.mode === 'calib' ? 'dim' : st.tool as 'wall' | 'beam' | 'dim';
       const from = a.draft?.from ?? { x: a.origin.x, y: a.origin.y };
+      if (kind === 'wall') {
+        if (!a.draft) line.current = touch ? null : newLine(from);
+        if (line.current) {
+          a.draft ??= { kind, from, to: from, width: set.wallThickness };
+          track();
+          return;
+        }
+      }
       const to: Snap = st.mode === 'calib' ? { ...(underOf(tol)?.(w) ?? w), kind: 'under', guides: [] } : snapTo(st.project.plan, w, tol, from);
       a.draft = { kind, from, to, width: kind === 'beam' ? set.beam.width : set.wallThickness };
       snap.current = to;
@@ -512,7 +587,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
     } else if (a.kind === 'draw') {
       if (a.draft?.to) finishLine(a.draft.kind, a.draft.from, a.draft.to as Snap);
       else if (st.tool === 'wall') {
-        if (st.chain) finishLine('wall', st.chain, snapTo(plan, toWorld(view.current, p), tolOf(touch), st.chain));
+        if (st.chain) finishLine('wall', st.chain, (line.current && endOf(line.current, p, tolOf(touch))) ?? snapTo(plan, toWorld(view.current, p), tolOf(touch), st.chain));
         else setState({ chain: { x: a.origin.x, y: a.origin.y }, sel: null });
       }
     } else if (a.kind === 'handle') finishHandle(a);
@@ -539,14 +614,33 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
     if (!pointers.current.size) reset();
   }
 
+  const l = line.current, at = mouse.current;
   const w = sel?.type === 'wall' && !readout ? shapeOf(proj.plan, settings.areaBasis).walls.find(k => k.wall.id === sel.id) : undefined;
-  const hint = readout || (mode === 'calib' && !calib ? tr('沿底圖上已知長度的線拖曳') : mode === 'box' ? tr('框住要轉成牆的線條') : mode === 'move' ? tr('拖曳移動底圖') : '') || (tool === 'wall' && chain ? tr('拖曳或點一下決定終點') : tool === 'opening' ? tr('點牆放置門窗') : tool === 'wall' && !proj.plan.walls.length ? tr('在畫面上拖曳，拉出第一道牆')
+  const hint = readout || (mode === 'calib' && !calib ? tr('沿底圖上已知長度的線拖曳') : mode === 'box' ? tr('框住要轉成牆的線條') : mode === 'move' ? tr('拖曳移動底圖') : '') || (l ? (at ? tr('點一下決定終點，或輸入長度，按 Tab 換角度，按 Enter 完成') : tr('拖曳或點一下決定終點，也可以輸入長度與角度')) : tool === 'opening' ? tr('點牆放置門窗') : tool === 'wall' && !proj.plan.walls.length ? tr('在畫面上拖曳，拉出第一道牆')
     : w && tool === 'wall' ? tr('剛畫的牆 {a}', { a: fmtLen(wallLength(w, settings.lengthBasis), settings, true) }) : '');
+  const set = (k: 'len' | 'deg', v: string) => { if (l) { l[k] = v.replace(/[^\d.-]/g, '').slice(0, 8); track(); } };
+  const cell = (k: 'len' | 'deg', label: string, live: string, suffix: ReactNode) => l && (
+    <label className={at && l.on === k ? 'field on' : 'field'}>
+      <span>{label}</span>
+      <span className="box">
+        {at ? <output className={l[k] ? 'typed' : undefined}>{l[k] || live}</output>
+          : <input inputMode="decimal" enterKeyHint="done" value={l[k]} onChange={e => set(k, e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.currentTarget.blur(); enterLine(); } }} />}
+        <em>{suffix}</em>
+      </span>
+    </label>
+  );
+  const el = canvas.current, end = aim.current;
+  const beside = at && el ? { left: Math.max(8, at.x + 292 > el.clientWidth ? at.x - 292 : at.x + 22), top: at.y + 190 > el.clientHeight ? at.y - 96 : at.y + 24 } : undefined;
   return (
     <>
       <canvas ref={canvas} className="canvas" aria-label={tr('平面圖畫布')} onPointerDown={down} onPointerMove={move} onPointerUp={up}
-        onPointerCancel={cancel} onPointerLeave={() => { if (!act.current) { snap.current = undefined; redraw(); } }} onContextMenu={e => e.preventDefault()} />
+        onPointerCancel={cancel} onPointerLeave={() => { if (!act.current && !line.current) { snap.current = undefined; redraw(); } }} onContextMenu={e => e.preventDefault()} />
       {hint && <div className="readout" role="status">{hint}</div>}
+      {l && !(finger.current && act.current?.kind === 'draw' && act.current.draft) && <div className={at ? 'line' : 'line touch'} style={beside}>
+        {cell('len', tr('長度（{a}）', { a: tr('牆心') }), end ? fmtLen(dist(l.from, end), settings) : '', tr(UNIT_NAME[settings.lengthUnit]))}
+        {cell('deg', tr('角度'), end ? degOf(l.from, end).toFixed(1) : '', '°')}
+        {!at && <button className="chip" disabled={!end} onClick={enterLine}>{tr('畫牆')}</button>}
+      </div>}
     </>
   );
 }

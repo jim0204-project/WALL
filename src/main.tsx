@@ -112,7 +112,7 @@ function App() {
   const activeTurn = turn && sel?.type === 'node' ? turn : undefined;
   return (
     <>
-      <Editor fixed={fixed} turn={activeTurn} fitKey={fitKey} />
+      <Editor fixed={fixed} turn={activeTurn} fitKey={fitKey} covered={!!(page || model || join)} />
       <div className="topbar">
         <button className="btn name" aria-label={tr('{a}，切換平面圖', { a: project.name })} onClick={() => setPage('projects')}><span>{project.name}</span><svg viewBox="0 0 12 8" width="12" height="8" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1.5 1.5L6 6l4.5-4.5" /></svg></button>
         <span className="grow" />
