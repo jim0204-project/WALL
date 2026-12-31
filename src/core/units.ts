@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import type { LengthUnit, Settings } from './types';
 
 // 精確分數：1 台尺 = 10/33 公尺；1 坪 = 400/121 平方公尺
@@ -13,7 +14,7 @@ const trim = (v: number, d: number) => {
 };
 
 export const fmtLen = (mm: number, s: Settings, withUnit = false) =>
-  trim(toUnit(mm, s.lengthUnit), s.lengthDecimals) + (withUnit ? ` ${UNIT_NAME[s.lengthUnit]}` : '');
+  trim(toUnit(mm, s.lengthUnit), s.lengthDecimals) + (withUnit ? ` ${tr(UNIT_NAME[s.lengthUnit])}` : '');
 
 /** 輸入框用：比畫面多留位數並去掉尾端的 0；沒改字就不會寫回 */
 export const editLen = (mm: number, u: LengthUnit) => String(Number(toUnit(mm, u).toFixed({ mm: 1, cm: 2, m: 4, chi: 3 }[u])));
@@ -21,7 +22,7 @@ export const editLen = (mm: number, u: LengthUnit) => String(Number(toUnit(mm, u
 export function fmtArea(mm2: number, s: Settings): string[] {
   const m2 = mm2 / 1e6;
   const a = `${trim(m2, s.areaDecimals)} m²`;
-  const b = `${trim(m2 / M2_PER_PING, s.areaDecimals)} 坪`;
+  const b = `${trim(m2 / M2_PER_PING, s.areaDecimals)} ${tr('坪')}`;
   return s.areaUnit === 'm2' ? [a] : s.areaUnit === 'ping' ? [b] : [a, b];
 }
 

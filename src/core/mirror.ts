@@ -1,6 +1,7 @@
+import { tr } from './i18n';
 /** 把一張圖寫進使用者選的資料夾（瀏覽器的資料夾權限）。規則與電腦版相同：不蓋掉別人的檔案，也不蓋掉較新的檔案 */
 export interface Doc { id: string; name: string; updatedAt: number; text: string }
-export const fileName = (s: string) => s.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^[. ]+|[. ]+$/g, '').slice(0, 80) || '平面圖';
+export const fileName = (s: string) => s.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^[. ]+|[. ]+$/g, '').slice(0, 80) || tr('平面圖');
 
 type Info = 'free' | { id: string; updatedAt: number };
 async function look(dir: FileSystemDirectoryHandle, name: string): Promise<Info> {

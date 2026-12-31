@@ -1,3 +1,4 @@
+import { tr } from './core/i18n';
 import { onPc, local } from './local';
 import { store } from './files';
 import { writeDoc } from './core/mirror';
@@ -24,7 +25,7 @@ export async function mirror() {
       if (pc) { if (!(await local('file-save', doc)).newer) markSaved([p]); } else if (dir) {
         if (await writeDoc(dir.handle, dir.names, doc) === 'saved') { dir.done[id] = p.updatedAt; markSaved([p]); }
       }
-    } catch (e) { failed = (e as Error).message || '無法寫入'; break; }
+    } catch (e) { failed = (e as Error).message || tr('無法寫入'); break; }
   }
   if (!pc && dir) {
     const now = dir;

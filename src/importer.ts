@@ -1,3 +1,4 @@
+import { tr } from './core/i18n';
 import type { UnderData } from './core/trace';
 
 export type Imported =
@@ -40,7 +41,7 @@ export async function importFile(file: File): Promise<Imported> {
   if (ext === 'dwg') {
     const { convertDwgToDxf } = await import('dwgdxf');
     const r = await convertDwgToDxf(bytes, { failsafe: true, wasmBase: `${location.origin}${__DWG__}` });
-    return { kind: 'plan', ...await readDxf(new TextDecoder().decode(r.dxf)), note: r.skippedRecords ? `有 ${r.skippedRecords} 個物件讀不出來，已略過。` : undefined };
+    return { kind: 'plan', ...await readDxf(new TextDecoder().decode(r.dxf)), note: r.skippedRecords ? tr('有 {a} 個物件讀不出來，已略過。', { a: r.skippedRecords }) : undefined };
   }
   if (ext === 'skp') {
     const { buildScene, toGLB } = await import('openskp');
@@ -53,10 +54,10 @@ export async function importFile(file: File): Promise<Imported> {
 
 export function importError(e: unknown, name: string): string {
   const m = (e as Error)?.message;
-  if (m === 'type') return '不支援這種檔案。可以開 DXF、DWG、SKP、GLB、OBJ、STL、DAE。';
-  if (m === 'binary') return '這是二進位 DXF，請在 CAD 裡另存成一般的（ASCII）DXF。';
-  if (m === 'empty') return '檔案打得開，但裡面沒有可顯示的線條。';
-  if (/\.skp$/i.test(name)) return '這個 SKP 檔讀不出來。請在 SketchUp 匯出成 DAE 或 GLB 再開啟。';
-  if (/\.dwg$/i.test(name)) return '這個 DWG 檔讀不出來。請在 CAD 另存成 DXF 再開啟。';
-  return '這個檔案讀不出來，可能已損壞或格式不同。';
+  if (m === 'type') return tr('不支援這種檔案。可以開 DXF、DWG、SKP、GLB、OBJ、STL、DAE。');
+  if (m === 'binary') return tr('這是二進位 DXF，請在 CAD 裡另存成一般的（ASCII）DXF。');
+  if (m === 'empty') return tr('檔案打得開，但裡面沒有可顯示的線條。');
+  if (/\.skp$/i.test(name)) return tr('這個 SKP 檔讀不出來。請在 SketchUp 匯出成 DAE 或 GLB 再開啟。');
+  if (/\.dwg$/i.test(name)) return tr('這個 DWG 檔讀不出來。請在 CAD 另存成 DXF 再開啟。');
+  return tr('這個檔案讀不出來，可能已損壞或格式不同。');
 }

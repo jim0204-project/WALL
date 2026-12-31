@@ -1,5 +1,6 @@
 // 發布新版：全部檢查都通過才提高版本號、提交並推送到 GitHub。
-//   npm run release -- "這版改了什麼" "第二項"
+//   npm run release -- "這版改了什麼" "第二項" --en "What changed" "Second item"
+//   中文給中文介面看，--en 後面的給英文介面看
 //   加 --minor 或 --major 提高較大的版本號；加 --dry 只檢查不推送
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -8,6 +9,11 @@ import { pathToFileURL } from 'node:url';
 export function bump(v, kind) {
   const [a, b, c] = v.split('.').map(Number);
   return kind === 'major' ? `${a + 1}.0.0` : kind === 'minor' ? `${a}.${b + 1}.0` : `${a}.${b}.${c + 1}`;
+}
+/** --en 之前是中文說明，之後是英文說明 */
+export function notesOf(args) {
+  const at = args.includes('--en') ? args.indexOf('--en') : args.length, text = a => !a.startsWith('--');
+  return { notes: args.slice(0, at).filter(text), en: args.slice(at + 1).filter(text) };
 }
 /** 倉庫是公開的：擋下密鑰檔、權杖與正式網址 */
 export function leaks(files, diff) {
@@ -26,16 +32,17 @@ const git = (...a) => {
 const npm = (...a) => { if (spawnSync(`npm ${a.join(' ')}`, { stdio: 'inherit', shell: true }).status !== 0) throw new Error(`npm ${a.join(' ')} 沒有通過`); };
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const args = process.argv.slice(2), notes = args.filter(a => !a.startsWith('--')), dry = args.includes('--dry');
+  const args = process.argv.slice(2), { notes, en } = notesOf(args), dry = args.includes('--dry');
   const FILE = 'public/version.json', before = readFileSync(FILE, 'utf8');
   let committed = false;
   try {
-    if (!notes.length && !dry) throw new Error('請寫這版改了什麼，例如：npm run release -- "修正尺寸顯示"');
+    if (!notes.length && !dry) throw new Error('請寫這版改了什麼，例如：npm run release -- "修正尺寸顯示" --en "Fixed dimensions"');
+    if (en.length !== notes.length && !dry) throw new Error('中文和英文說明的項數要一樣。英文寫在 --en 後面。');
     if (git('rev-parse', '--abbrev-ref', 'HEAD') !== 'main') throw new Error('只能從 main 發布。');
     git('fetch', 'origin', 'main');
     if (git('rev-list', '--count', 'HEAD..origin/main') !== '0') throw new Error('GitHub 上有這裡沒有的修改，請先 git pull。');
     const version = bump(JSON.parse(before).version, args.includes('--major') ? 'major' : args.includes('--minor') ? 'minor' : '');
-    if (!dry) writeFileSync(FILE, `${JSON.stringify({ version, date: new Date().toLocaleDateString('sv-SE'), notes }, null, 2)}\n`);
+    if (!dry) writeFileSync(FILE, `${JSON.stringify({ version, date: new Date().toLocaleDateString('sv-SE'), notes, en }, null, 2)}\n`);
     npm('test');
     npm('run', 'build');
     git('add', '-A');

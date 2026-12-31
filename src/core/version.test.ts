@@ -9,5 +9,5 @@ it('依數字比較版本', () => {
 });
 it('不合格的版本資料一律忽略', () => {
   for (const v of [null, {}, { version: 'x' }, { version: '1.0' }, '<html>']) expect(parseRelease(v)).toBeNull();
-  expect(parseRelease({ version: '1.2.3', notes: ['a', 3] })).toEqual({ version: '1.2.3', date: '', notes: ['a'] });
+  expect(parseRelease({ version: '1.2.3', notes: ['a', 3] })).toEqual({ version: '1.2.3', date: '', notes: ['a'], en: [] });
 });

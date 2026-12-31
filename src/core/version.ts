@@ -1,8 +1,9 @@
-export interface Release { version: string; date: string; notes: string[] }
+export interface Release { version: string; date: string; notes: string[]; /** 英文介面顯示的說明；舊版沒有 */ en: string[] }
 
 export function parseRelease(v: any): Release | null {
   if (!/^\d+\.\d+\.\d+$/.test(v?.version ?? '')) return null;
-  return { version: v.version, date: String(v.date ?? ''), notes: (Array.isArray(v.notes) ? v.notes : []).filter((n: unknown) => typeof n === 'string').slice(0, 8) };
+  const list = (x: unknown): string[] => (Array.isArray(x) ? x : []).filter(n => typeof n === 'string').slice(0, 8);
+  return { version: v.version, date: String(v.date ?? ''), notes: list(v.notes), en: list(v.en) };
 }
 /** a 比 b 新 */
 export function newer(a: string, b: string): boolean {

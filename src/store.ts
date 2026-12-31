@@ -1,3 +1,4 @@
+import { getLang, setLang, tr } from './core/i18n';
 import { useSyncExternalStore } from 'react';
 import { defaultSettings, emptyPlan, type Plan, type Project, type Pt, type Settings } from './core/types';
 import { planarize, uid } from './core/geometry';
@@ -63,8 +64,16 @@ const blank = (name: string): Project => ({ id: uid(), name, updatedAt: Date.now
 function init(): State {
   const saved = read<Partial<Settings>>(K.settings) ?? {};
   const projects = read<ProjectInfo[]>(K.index) ?? [];
+  // 第一次打開時跟著裝置的語言；已經在用的人維持中文，之後都以設定為準
+  if (!saved.lang) {
+    const used = projects.length > 0 || Object.keys(saved).length > 0;
+    saved.lang = used || /^zh/i.test(navigator.language) ? 'zh' : 'en';
+    if (saved.lang === 'en') saved.areaUnit = 'm2';
+    write(K.settings, saved);
+  }
+  setLang(saved.lang);
   const last = read<string>(K.last) ?? projects[0]?.id;
-  const project = (last && loadProject(last)) || blank('未命名平面圖');
+  const project = (last && loadProject(last)) || blank(tr('未命名平面圖'));
   return {
     project, projects, past: [], future: [], settings: { ...defaultSettings, ...saved },
     tool: project.plan.walls.length ? 'select' : 'wall', sel: null, chain: null, detach: false, saveError: false, sync: 'busy', mode: null, calib: null, under: null, notice: '', join: null,
@@ -128,13 +137,19 @@ export function redo() {
 
 export function updateSettings(patch: Partial<Settings>) {
   const settings = { ...state.settings, ...patch };
+  if (settings.lang !== getLang()) {
+    // 還沒畫東西的新圖，名稱跟著換語言
+    const before = tr('未命名平面圖'), { project, projects } = state;
+    setLang(settings.lang);
+    if (project.name === before && !projects.some(p => p.id === project.id)) state = { ...state, project: { ...project, name: tr('未命名平面圖') } };
+  }
   setState({ settings, saveError: !write(K.settings, settings) });
 }
 
 const fresh = { past: [], future: [], sel: null, chain: null, detach: false, mode: null, calib: null };
 export function newProject() {
   setState({ ...fresh, tool: 'wall' });
-  save(blank(`平面圖 ${state.projects.length + 1}`));
+  save(blank(tr('平面圖 {a}', { a: state.projects.length + 1 })));
 }
 export function openProject(id: string) {
   const project = loadProject(id);
@@ -179,7 +194,7 @@ export function importBackup(raw: any): { added: number; kept: number } {
 /** 讀入 .wall 檔：逐項檢查，壞掉的項目捨棄 */
 export function importProject(text: string): 'opened' | 'updated' | 'copy' | 'new' {
   const raw = JSON.parse(text);
-  if (raw?.format !== 'wall' || !raw.plan) throw new Error('不是 W.A.L.L. 專案檔');
+  if (raw?.format !== 'wall' || !raw.plan) throw new Error(tr('不是 W.A.L.L. 專案檔'));
   const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
   const num = (...v: unknown[]) => v.every(n => typeof n === 'number' && Number.isFinite(n));
   const pt = (p: any) => p && num(p.x, p.y);
@@ -200,7 +215,7 @@ export function importProject(text: string): 'opened' | 'updated' | 'copy' | 'ne
     labels: list(r.labels).filter(l => pt(l) && typeof l.name === 'string'),
   });
   // 同一張圖已經在 App 裡：內容一樣就直接打開；檔案較新就更新；檔案較舊則另開一份，不蓋掉現在的
-  const name = String(raw.name || '匯入的平面圖'), alias = read<Record<string, string>>(K.files) ?? {}, fileId = typeof raw.id === 'string' ? raw.id : '';
+  const name = String(raw.name || tr('匯入的平面圖')), alias = read<Record<string, string>>(K.files) ?? {}, fileId = typeof raw.id === 'string' ? raw.id : '';
   const mine = fileId ? loadProject(fileId) ?? (alias[fileId] ? loadProject(alias[fileId]) : null) : null;
   if (mine) {
     openProject(mine.id);
@@ -214,7 +229,7 @@ export function importProject(text: string): 'opened' | 'updated' | 'copy' | 'ne
   }
   const id = uid();
   setState({ ...fresh, tool: 'select' });
-  save({ id, name: mine ? `${name}（檔案版本）` : name, updatedAt: Date.now(), plan });
+  save({ id, name: mine ? tr('{a}（檔案版本）', { a: name }) : name, updatedAt: Date.now(), plan });
   if (fileId && !mine) write(K.files, { ...alias, [fileId]: id });
   return mine ? 'copy' : 'new';
 }

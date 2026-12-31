@@ -1,3 +1,4 @@
+import { tr } from './core/i18n';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -27,7 +28,7 @@ export default function Viewer3D({ build, name, north: saved, onNorth, onClose, 
   useEffect(() => {
     const el = host.current!;
     let renderer: THREE.WebGLRenderer;
-    try { renderer = new THREE.WebGLRenderer({ antialias: true }); } catch { setError('這台裝置的瀏覽器無法顯示 3D。'); return; }
+    try { renderer = new THREE.WebGLRenderer({ antialias: true }); } catch { setError(tr('這台裝置的瀏覽器無法顯示 3D。')); return; }
     const built = build(), { group, cx, cz, size } = built;
     let top = built.top;
     const scene = new THREE.Scene();
@@ -154,57 +155,57 @@ export default function Viewer3D({ build, name, north: saved, onNorth, onClose, 
   }, [build, name, north, sun.on, sun.roof, now.alt, now.az]);
 
   return (
-    <div className="viewer" role="dialog" aria-label="3D 預覽">
+    <div className="viewer" role="dialog" aria-label={tr('3D 預覽')}>
       <div ref={host} className="host" />
       {error && <p className="readout" role="alert">{error}</p>}
       <div className="topbar">
-        <button className="btn" onClick={onClose}>回平面圖</button>
+        <button className="btn" onClick={onClose}>{tr('回平面圖')}</button>
         <span className="grow" />
         {onSlice
-          ? <button className="btn primary" onClick={() => { const d = api.current?.slice(cut / 100); if (d) onSlice(d); else setError('這個高度沒有切到任何東西，請移動剖切高度。'); }}>剖成底圖</button>
-          : <button className="btn" onClick={() => api.current?.save().catch(() => setError('模型輸出失敗，請再試一次。'))}>輸出 GLB</button>}
+          ? <button className="btn primary" onClick={() => { const d = api.current?.slice(cut / 100); if (d) onSlice(d); else setError(tr('這個高度沒有切到任何東西，請移動剖切高度。')); }}>{tr('剖成底圖')}</button>
+          : <button className="btn" onClick={() => api.current?.save().catch(() => setError(tr('模型輸出失敗，請再試一次。')))}>{tr('輸出 GLB')}</button>}
       </div>
-      <button className="compass" aria-label="指北針，設定北方" aria-expanded={panel === 'north'} onClick={() => setPanel(panel === 'north' ? null : 'north')}>
+      <button className="compass" aria-label={tr('指北針，設定北方')} aria-expanded={panel === 'north'} onClick={() => setPanel(panel === 'north' ? null : 'north')}>
         <svg viewBox="-50 -50 100 100" aria-hidden="true"><g ref={needle}>
           <path d="M0-27L8 0H-8z" fill="#ff6b5e" /><path d="M0 27L8 0H-8z" fill="#bcd2f8" />
-          <text y="-37" className="n">北</text><text x="38">東</text><text y="38">南</text><text x="-38">西</text>
+          <text y="-37" className="n">{tr('北|n')}</text><text x="38">{tr('東|e')}</text><text y="38">{tr('南|s')}</text><text x="-38">{tr('西|w')}</text>
         </g></svg>
       </button>
       <div className="sheet" ref={sheet}>
         {panel === 'north' && <>
-          <div className="between"><b>北方：平面圖的{north % 360 ? `${PLAN_DIR[Math.round(north / 45) % 8]}（${north}°）` : '正上方'}</b><button className="text" onClick={() => setPanel(null)}>完成</button></div>
-          <label className="slider"><span>轉動北方</span>
+          <div className="between"><b>{tr('北方：平面圖的{a}', { a: north % 360 ? tr('{a}（{b}°）', { a: tr(PLAN_DIR[Math.round(north / 45) % 8]), b: north }) : tr('正上方') })}</b><button className="text" onClick={() => setPanel(null)}>{tr('完成')}</button></div>
+          <label className="slider"><span>{tr('轉動北方')}</span>
             <input type="range" min={0} max={359} value={north} onChange={e => setNorth(+e.target.value)} onPointerUp={() => keepNorth()} onTouchEnd={() => keepNorth()} onKeyUp={() => keepNorth()} onBlur={() => keepNorth()} /></label>
           <div className="chips">
-            {[0, 90, 180, 270].map(d => <button key={d} className="chip" aria-pressed={north === d} onClick={() => { setNorth(d); keepNorth(d); }}>{PLAN_DIR[d / 45]}</button>)}
-            <button className="chip" onClick={() => api.current?.view('north')}>俯視，北朝上</button>
+            {[0, 90, 180, 270].map(d => <button key={d} className="chip" aria-pressed={north === d} onClick={() => { setNorth(d); keepNorth(d); }}>{tr(PLAN_DIR[d / 45])}</button>)}
+            <button className="chip" onClick={() => api.current?.view('north')}>{tr('俯視，北朝上')}</button>
           </div>
         </>}
         {panel === 'light' && <>
-          <div className="between"><b>自然光設定</b><button className="text" onClick={() => setPanel(null)}>完成</button></div>
-          <Seg label="季節" value={date.slice(5)} options={SEASONS} onSet={v => setSun({ date: `${date.slice(0, 4)}-${v}` })} />
+          <div className="between"><b>{tr('自然光設定')}</b><button className="text" onClick={() => setPanel(null)}>{tr('完成')}</button></div>
+          <Seg label={tr('季節')} value={date.slice(5)} options={SEASONS.map(([d, name]) => [d, tr(name)])} onSet={v => setSun({ date: `${date.slice(0, 4)}-${v}` })} />
           <div className="row">
-            <label className="field"><span>日期</span><span className="box"><input type="date" value={date} onChange={e => { if (/^\d{4}-\d\d-\d\d$/.test(e.target.value)) setSun({ date: e.target.value === today() ? '' : e.target.value }); }} /></span></label>
-            <label className="field"><span>地點</span><span className="box"><select value={sun.place} onChange={e => setSun({ place: e.target.value as PlaceId })}>
-              {Object.entries(PLACES).map(([k, p]) => <option key={k} value={k}>{p.name}</option>)}</select></span></label>
+            <label className="field"><span>{tr('日期')}</span><span className="box"><input type="date" value={date} onChange={e => { if (/^\d{4}-\d\d-\d\d$/.test(e.target.value)) setSun({ date: e.target.value === today() ? '' : e.target.value }); }} /></span></label>
+            <label className="field"><span>{tr('地點')}</span><span className="box"><select value={sun.place} onChange={e => setSun({ place: e.target.value as PlaceId })}>
+              {Object.entries(PLACES).map(([k, p]) => <option key={k} value={k}>{tr(p.name)}</option>)}</select></span></label>
           </div>
-          {!onSlice && <Seg label="屋頂" value={+sun.roof} options={[[1, '擋光（陽光只從窗戶進來）'], [0, '不擋光']]} onSet={v => setSun({ roof: !!v })} />}
+          {!onSlice && <Seg label={tr('屋頂')} value={+sun.roof} options={[[1, tr('擋光（陽光只從窗戶進來）')], [0, tr('不擋光')]]} onSet={v => setSun({ roof: !!v })} />}
         </>}
         {sun.on && panel !== 'north' && <>
-          <p className="note">{now.alt > 0 ? `太陽在${compassName(now.az)}方，高度 ${Math.round(now.alt)}°` : '太陽在地平線下'}　日出 {clock(times.rise)}，日落 {clock(times.set)}</p>
-          <label className="slider"><span>時間 {clock(sun.minutes)}</span>
+          <p className="note">{now.alt > 0 ? tr('太陽在{a}方，高度 {b}°', { a: tr(compassName(now.az)), b: Math.round(now.alt) }) : tr('太陽在地平線下')}{tr('　')}{tr('日出 {a}，日落 {b}', { a: clock(times.rise), b: clock(times.set) })}</p>
+          <label className="slider"><span>{tr('時間 {a}', { a: clock(sun.minutes) })}</span>
             <input type="range" min={300} max={1140} step={10} value={sun.minutes} onChange={e => setSun({ minutes: +e.target.value })} /></label>
         </>}
         {!panel && <div className="chips">
-          <button className="chip" aria-pressed={sun.on} onClick={() => setSun({ on: !sun.on })}>自然光</button>
-          {sun.on && <button className="chip" onClick={() => setPanel('light')}>日期與地點</button>}
-          <button className="chip" onClick={() => api.current?.view('iso')}>斜角</button>
-          <button className="chip" onClick={() => api.current?.view('top')}>俯視</button>
-          <button className="chip" onClick={() => api.current?.view('in')}>室內</button>
-          <button className="chip" aria-pressed={glass} onClick={() => { setGlass(!glass); api.current?.glass(!glass); }}>{onSlice ? '半透明' : '牆半透明'}</button>
-          {onSlice && <button className="chip" onClick={() => { api.current?.tip(); }}>翻轉 90°</button>}
+          <button className="chip" aria-pressed={sun.on} onClick={() => setSun({ on: !sun.on })}>{tr('自然光')}</button>
+          {sun.on && <button className="chip" onClick={() => setPanel('light')}>{tr('日期與地點')}</button>}
+          <button className="chip" onClick={() => api.current?.view('iso')}>{tr('斜角')}</button>
+          <button className="chip" onClick={() => api.current?.view('top')}>{tr('俯視')}</button>
+          <button className="chip" onClick={() => api.current?.view('in')}>{tr('室內')}</button>
+          <button className="chip" aria-pressed={glass} onClick={() => { setGlass(!glass); api.current?.glass(!glass); }}>{onSlice ? tr('半透明') : tr('牆半透明')}</button>
+          {onSlice && <button className="chip" onClick={() => { api.current?.tip(); }}>{tr('翻轉 90°')}</button>}
         </div>}
-        {!panel && <label className="slider"><span>剖切高度</span>
+        {!panel && <label className="slider"><span>{tr('剖切高度')}</span>
           <input type="range" min={5} max={100} value={cut} onChange={e => { const v = +e.target.value; setCut(v); api.current?.cut(v / 100); }} /></label>}
       </div>
     </div>

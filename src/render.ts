@@ -1,3 +1,4 @@
+import { tr } from './core/i18n';
 import type { AreaBasis, Beam, Column, Plan, Pt, Settings } from './core/types';
 import { dist, lerp, sub, unit } from './core/geometry';
 import { computeShape, inside, polygonOf, type Shape } from './core/shape';
@@ -263,17 +264,23 @@ export function drawScene(g: CanvasRenderingContext2D, v: View, W: number, H: nu
       }
     }
     for (const c of plan.columns) {
-      const size = c.shape === 'round' ? `柱 Ø${fmtLen(c.w, set)}` : `柱 ${fmtLen(c.w, set)}×${fmtLen(c.d, set)}`;
+      const size = c.shape === 'round' ? tr('柱 Ø{a}', { a: fmtLen(c.w, set) }) : tr('柱 {a}×{b}', { a: fmtLen(c.w, set), b: fmtLen(c.d, set) });
       const q = S(c);
       if (v.s > 0.03 && !chosen('column', c.id)) tag('column', c.id, size, { x: q.x, y: q.y + (Math.max(c.w, c.d) / 2) * v.s + 11 }, c.tag, q, COLOR.column);
     }
     for (const f of plan.furniture) {
       const it = itemOf(f.kind), q = S(f);
-      if (it?.tag && f.w * v.s > it.name.length * 11 + 6 && f.d * v.s > 14) text(it.name, q.x, q.y, 11, COLOR.furniture);
+      if (!it?.tag || f.d * v.s <= 14) continue;
+      const name = tr(it.name);
+      g.font = `500 11px ${FONT}`;
+      const room = g.measureText(name).width + 6;
+      if (f.w * v.s <= room) continue;
+      const r = (f.rot * Math.PI) / 180; // 轉向後橫著放不下時，改沿著寬邊寫
+      text(name, q.x, q.y, 11, COLOR.furniture, 500, Math.abs(Math.cos(r)) < 0.01 && f.d * v.s > room ? 0 : upright(q, { x: q.x + Math.cos(r), y: q.y + Math.sin(r) }));
     }
     for (const b of plan.beams) {
       const p = S(b.p1), q = S(b.p2), m = lerp(p, q, 0.5);
-      if (dist(p, q) > 80 || b.tag) tag('beam', b.id, `樑 ${fmtLen(b.width, set)}×${fmtLen(b.depth, set)}`, m, b.tag, m, COLOR.beam, upright(p, q));
+      if (dist(p, q) > 80 || b.tag) tag('beam', b.id, tr('樑 {a}×{b}', { a: fmtLen(b.width, set), b: fmtLen(b.depth, set) }), m, b.tag, m, COLOR.beam, upright(p, q));
     }
     const boxOf = (ps: Pt[]) => {
       const x = ps.map(k => k.x), y = ps.map(k => k.y), x0 = Math.min(...x), x1 = Math.max(...x), y0 = Math.min(...y), y1 = Math.max(...y);

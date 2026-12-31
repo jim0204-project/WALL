@@ -1,3 +1,4 @@
+import { tr } from './core/i18n';
 import { newer, parseRelease, type Release } from './core/version';
 import { local, onPc } from './local';
 import { getState, read, setState, write } from './store';
@@ -61,10 +62,10 @@ export async function applyUpdate(): Promise<void> {
       const v = await release('/version.json');
       if (v && newer(v.version, __VERSION__)) return reload();
     }
-    throw new Error('已更新，請關掉電腦版視窗再重新開啟。');
+    throw new Error(tr('已更新，請關掉電腦版視窗再重新開啟。'));
   }
   const r = await call('update', 'POST', { version: u.version });
-  if (r.status !== 200) throw new Error('沒有送出，請再試一次。');
+  if (r.status !== 200) throw new Error(tr('沒有送出，請再試一次。'));
   setState({ update: { ...u, kind: 'waiting', at: Date.now() } });
 }
 

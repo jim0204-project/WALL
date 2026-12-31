@@ -1,3 +1,4 @@
+import { tr } from './core/i18n';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Editor } from './Editor';
@@ -29,7 +30,7 @@ const TOOLS: [Tool, string, string, ReactNode][] = [
   ['column', '柱', 'c', <I><rect x="6" y="6" width="12" height="12" /><path d="M6 6l12 12M18 6L6 18" /></I>],
   ['beam', '樑', 'b', <I><path d="M3 9h18M3 15h18" strokeDasharray="4 3" /></I>],
   ['furniture', '傢俱', 'f', <I><path d="M6 11V7a2 2 0 012-2h8a2 2 0 012 2v4M3 12a2 2 0 014 0v2h10v-2a2 2 0 014 0v6H3zM5 18v2M19 18v2" /></I>],
-  ['dim', '標註', 'd', <I><path d="M3 7v10M21 7v10M3 12h18M6 9l-3 3 3 3M18 9l3 3-3 3" /></I>],
+  ['dim', '標註|tool', 'd', <I><path d="M3 7v10M21 7v10M3 12h18M6 9l-3 3 3 3M18 9l3 3-3 3" /></I>],
 ];
 
 function removeSelected() {
@@ -65,7 +66,7 @@ function App() {
   useEffect(() => {
     if (page !== '3d') return;
     let on = true;
-    buildPlanModel().then(b => { if (on) setPlanModel(b); }, () => { setPage(null); setState({ notice: '3D 程式下載失敗，請連上網路後再試。' }); });
+    buildPlanModel().then(b => { if (on) setPlanModel(b); }, () => { setPage(null); setState({ notice: tr('3D 程式下載失敗，請連上網路後再試。') }); });
     return () => { on = false; setPlanModel(null); };
   }, [page, buildPlanModel]);
   useEffect(() => {
@@ -113,37 +114,37 @@ function App() {
     <>
       <Editor fixed={fixed} turn={activeTurn} fitKey={fitKey} />
       <div className="topbar">
-        <button className="btn name" aria-label={`${project.name}，切換平面圖`} onClick={() => setPage('projects')}><span>{project.name}</span><svg viewBox="0 0 12 8" width="12" height="8" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1.5 1.5L6 6l4.5-4.5" /></svg></button>
+        <button className="btn name" aria-label={tr('{a}，切換平面圖', { a: project.name })} onClick={() => setPage('projects')}><span>{project.name}</span><svg viewBox="0 0 12 8" width="12" height="8" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1.5 1.5L6 6l4.5-4.5" /></svg></button>
         <span className="grow" />
-        <button className="btn icon" aria-label="復原" disabled={!past.length} onClick={undo}><I><path d="M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3" /></I></button>
-        <button className="btn icon" aria-label="重做" disabled={!future.length} onClick={redo}><I><path d="M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3" /></I></button>
+        <button className="btn icon" aria-label={tr('復原')} disabled={!past.length} onClick={undo}><I><path d="M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3" /></I></button>
+        <button className="btn icon" aria-label={tr('重做')} disabled={!future.length} onClick={redo}><I><path d="M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3" /></I></button>
         <button className="btn primary" disabled={empty} onClick={() => setPage('3d')}>3D</button>
-        <button className="btn icon" aria-label="設定" onClick={() => setPage('settings')}><I><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></I></button>
+        <button className="btn icon" aria-label={tr('設定')} onClick={() => setPage('settings')}><I><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></I></button>
       </div>
-      {saveError && <p className="warn" role="alert">存檔失敗：瀏覽器的儲存空間不能用或已滿，請先輸出專案檔。</p>}
-      {(notice || busy) && <p className="toast" role="status">{busy ? '正在讀取檔案' : notice}</p>}
+      {saveError && <p className="warn" role="alert">{tr('存檔失敗：瀏覽器的儲存空間不能用或已滿，請先輸出專案檔。')}</p>}
+      {(notice || busy) && <p className="toast" role="status">{busy ? tr('正在讀取檔案') : notice}</p>}
       <div className="bottom">
         <div className="float">
-          {chain && tool === 'wall' && <button className="btn" onClick={() => setState({ chain: null })}>結束連續畫</button>}
-          {project.plan.underlay && sel?.type !== 'underlay' && <button className="btn" onClick={() => setState({ tool: 'select', chain: null, sel: { type: 'underlay', id: 'underlay' } })}>底圖</button>}
+          {chain && tool === 'wall' && <button className="btn" onClick={() => setState({ chain: null })}>{tr('結束連續畫')}</button>}
+          {project.plan.underlay && sel?.type !== 'underlay' && <button className="btn" onClick={() => setState({ tool: 'select', chain: null, sel: { type: 'underlay', id: 'underlay' } })}>{tr('底圖')}</button>}
           <span className="grow" />
-          <button className="btn icon" aria-label="顯示全圖" onClick={() => setFit(k => k + 1)}><I><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></I></button>
+          <button className="btn icon" aria-label={tr('顯示全圖')} onClick={() => setFit(k => k + 1)}><I><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></I></button>
         </div>
         <Inspector fixed={fixed} setFixed={setFixed} turn={turn} setTurn={setTurn} />
         {tool === 'furniture' && !sel && <FurnitureLibrary />}
-        <nav className="tools" aria-label="工具">
-          {TOOLS.map(([t, label, k, icon]) => <button key={t} aria-pressed={tool === t} title={`${label}（${k.toUpperCase()}）`} onClick={() => pick(t)}>{icon}<span>{label}</span></button>)}
+        <nav className="tools" aria-label={tr('工具')}>
+          {TOOLS.map(([t, label, k, icon]) => <button key={t} aria-pressed={tool === t} title={tr('{a}（{k}）', { a: tr(label), k: k.toUpperCase() })} onClick={() => pick(t)}>{icon}<span>{tr(label)}</span></button>)}
         </nav>
       </div>
       {page === 'projects' && <ProjectsPage onClose={() => setPage(null)} onImport={onImport} />}
       {page === 'settings' && <SettingsPage onClose={() => setPage(null)} />}
       {!page && !model && !join && <UpdateNotice />}
       {join && <JoinPage />}
-      {page === '3d' && <Suspense fallback={<div className="viewer"><p className="readout">正在產生 3D 模型</p></div>}>
+      {page === '3d' && <Suspense fallback={<div className="viewer"><p className="readout">{tr('正在產生 3D 模型')}</p></div>}>
         {planModel && <Viewer3D build={getPlan} name={project.name} north={project.plan.north ?? 0} onNorth={n => { const p = getState().project.plan; if ((p.north ?? 0) !== n) commit({ ...p, north: n }); }} onClose={() => setPage(null)} />}</Suspense>}
       {model && <Suspense fallback={<div className="viewer" />}>
         <Viewer3D build={getModel} name={model.name} onClose={() => setModel(null)}
-          onSlice={async d => { await placeUnder(`${model.name}（剖面）`, d, 1); setModel(null); }} /></Suspense>}
+          onSlice={async d => { await placeUnder(tr('{a}（剖面）', { a: model.name }), d, 1); setModel(null); }} /></Suspense>}
     </>
   );
 }

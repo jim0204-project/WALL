@@ -1,3 +1,4 @@
+import type { Lang } from './i18n';
 import type { SunSettings } from './sun';
 
 // 所有座標與尺寸一律以公釐儲存；y 軸向下（與螢幕相同）
@@ -37,6 +38,7 @@ export type LengthBasis = 'net' | 'center' | 'outer';
 export type AreaBasis = 'net' | 'center';
 
 export interface Settings {
+  lang: Lang;
   lengthUnit: LengthUnit; areaUnit: AreaUnit;
   lengthDecimals: number; areaDecimals: number;
   lengthBasis: LengthBasis; areaBasis: AreaBasis;
@@ -52,6 +54,7 @@ export interface Settings {
 }
 
 export const defaultSettings: Settings = {
+  lang: 'zh',
   lengthUnit: 'cm', areaUnit: 'both', lengthDecimals: 1, areaDecimals: 2,
   lengthBasis: 'net', areaBasis: 'net',
   wallThickness: 150, wallHeight: 3000, angleStep: 15, grid: 100,

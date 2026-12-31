@@ -25,7 +25,7 @@ In Cloudflare, open **Workers & Pages** and then **wall** to find your address. 
 
 ## Updates
 
-When a new version is published, the app shows what changed. Choose **更新** (Update) or **稍後** (Later).
+When a new version is published, the app shows what changed. Choose **Update** or **Later**.
 
 - After you choose to update, your own GitHub Actions installs it, usually within 15 to 60 minutes. The app tells you when it is ready.
 - To update right away, open **Deploy** in your fork's Actions tab and press **Run workflow**.

@@ -1,3 +1,4 @@
+import { tr } from './core/i18n';
 import { emptyPlan } from './core/types';
 import { uid } from './core/geometry';
 import { applyRemote, changed, dropLocal, getState, K, loadProject, read, setState, write } from './store';
@@ -98,7 +99,7 @@ export async function sync(): Promise<void> {
         const mine = load(r.id);
         if (mine) {
           const id = uid();
-          applyRemote({ ...mine, id, name: `${mine.name}（另一版本）` }, true);
+          applyRemote({ ...mine, id, name: tr('{a}（另一版本）', { a: mine.name }) }, true);
           meta[id] = { rev: 0, dirty: true };
         }
         meta[r.id] = { rev: m.rev, dirty: false };

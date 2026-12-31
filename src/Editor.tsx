@@ -1,3 +1,4 @@
+import { tr } from './core/i18n';
 import { useEffect, useRef, useState } from 'react';
 import type { Plan, Pt } from './core/types';
 import {
@@ -236,7 +237,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
     const s = getState().settings;
     let deg = Math.atan2(a.y - b.y, b.x - a.x) * 180 / Math.PI;
     if (deg < -0.05) deg += 360;
-    setReadout(`${fmtLen(dist(a, b), s)} ${UNIT_NAME[s.lengthUnit]}　${Math.abs(deg).toFixed(1)}°`);
+    setReadout(`${fmtLen(dist(a, b), s)} ${tr(UNIT_NAME[s.lengthUnit])}${tr('　')}${Math.abs(deg).toFixed(1)}°`);
   };
 
   function reset() {
@@ -363,7 +364,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
       } else if (a.fn === 'resize') {
         live.current = resizeItem(a.base, shapeOf(a.base, set.areaBasis).walls, a.on, sub(w, a.world), tol);
         const f = frameOf(live.current, a.on)!, wide = fmtLen(f.hw * 2, set, true);
-        setReadout(a.on.type === 'opening' ? `寬 ${wide}` : f.can.includes('rotate') ? `${fmtLen(f.hw * 2, set)} × ${fmtLen(f.hd * 2, set, true)}` : `直徑 ${wide}`);
+        setReadout(a.on.type === 'opening' ? tr('寬 {a}', { a: wide }) : f.can.includes('rotate') ? `${fmtLen(f.hw * 2, set)} × ${fmtLen(f.hd * 2, set, true)}` : tr('直徑 {a}', { a: wide }));
       }
     } else if (a.kind === 'drag') {
       if (!a.moved && dist(p, a.start) < SLOP) return;
@@ -400,7 +401,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
         const m = pos.get(id)!;
         return [id, { x: m.x + n.x * off + u.x * along, y: m.y + n.y * off + u.y * along }];
       })));
-      setReadout(`移動 ${fmtLen(Math.hypot(off, along), set, true)}`);
+      setReadout(tr('移動 {a}', { a: fmtLen(Math.hypot(off, along), set, true) }));
     } else if (hit.type === 'opening') {
       const o = base.openings.find(m => m.id === hit.id)!, k = wallUnder(base, a.grab ? sub(w, a.grab) : w, tol * 3);
       if (k) live.current = { ...base, openings: base.openings.map(m => (m === o ? { ...o, wall: k.wall.id, t: k.t } : m)) };
@@ -413,7 +414,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
       const f = base.furniture.find(m => m.id === hit.id)!;
       const at = snapFurniture(base, shapeOf(base, set.areaBasis).walls, { ...f, x: f.x + d.x, y: f.y + d.y }, tol);
       live.current = { ...base, furniture: base.furniture.map(m => (m === f ? { ...f, ...at } : m)) };
-      setReadout(itemOf(f.kind)?.name ?? '');
+      setReadout(tr(itemOf(f.kind)?.name ?? ''));
     } else if (hit.type === 'beam' || hit.type === 'dim') {
       const b = [...base.beams, ...base.dims].find(m => m.id === hit.id)!;
       let next = b;
@@ -453,7 +454,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
 
   function placeAt(w: Pt, tol: number) {
     const { project: { plan }, settings: set } = getState(), k = wallUnder(plan, w, tol);
-    if (!k) { setReadout('請點在牆上放置門窗'); setTimeout(() => setReadout(''), 1600); return; }
+    if (!k) { setReadout(tr('請點在牆上放置門窗')); setTimeout(() => setReadout(''), 1600); return; }
     const id = uid();
     commit({ ...plan, openings: [...plan.openings, { id, wall: k.wall.id, t: k.t, kind: 'door', sill: 0, flip: 0, ...set.door }] });
     setState({ sel: { type: 'opening', id }, tool: 'select' });
@@ -465,7 +466,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
     const segs = segmentsIn(d, plan.underlay, a, b), many = segs.length > 6000;
     const walls = many ? [] : traceWalls(segs);
     if (walls.length) commit(addTraced(plan, walls, set.wallHeight));
-    setState({ mode: null, notice: many ? '框選的線條太多，請分區框選。' : walls.length ? `已轉成 ${walls.length} 道牆，請檢查後修正。` : '框內找不到成對的平行線（間距 6–40 公分）。' });
+    setState({ mode: null, notice: many ? tr('框選的線條太多，請分區框選。') : walls.length ? tr('已轉成 {a} 道牆，請檢查後修正。', { a: walls.length }) : tr('框內找不到成對的平行線（間距 6–40 公分）。') });
   }
 
   /** 放開功能鈕：沒拖動算點一下 */
@@ -485,7 +486,7 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
     else if (fn === 'flip') commit({ ...base, openings: base.openings.map(o => (o.id === on.id ? { ...o, flip: (o.flip + 1) % 4 } : o)) });
     else if (fn === 'copy') {
       const c = duplicate(base, on, true);
-      if (c) { commit(c.plan); setState({ sel: { ...on, id: c.id } }); } else setState({ notice: '這道牆沒有空位可以再放一個。' });
+      if (c) { commit(c.plan); setState({ sel: { ...on, id: c.id } }); } else setState({ notice: tr('這道牆沒有空位可以再放一個。') });
     }
   }
 
@@ -539,11 +540,11 @@ export function Editor({ fixed, turn, fitKey }: { fixed?: string; turn?: string;
   }
 
   const w = sel?.type === 'wall' && !readout ? shapeOf(proj.plan, settings.areaBasis).walls.find(k => k.wall.id === sel.id) : undefined;
-  const hint = readout || (mode === 'calib' && !calib ? '沿底圖上已知長度的線拖曳' : mode === 'box' ? '框住要轉成牆的線條' : mode === 'move' ? '拖曳移動底圖' : '') || (tool === 'wall' && chain ? '拖曳或點一下決定終點' : tool === 'opening' ? '點牆放置門窗' : tool === 'wall' && !proj.plan.walls.length ? '在畫面上拖曳，拉出第一道牆'
-    : w && tool === 'wall' ? `剛畫的牆 ${fmtLen(wallLength(w, settings.lengthBasis), settings, true)}` : '');
+  const hint = readout || (mode === 'calib' && !calib ? tr('沿底圖上已知長度的線拖曳') : mode === 'box' ? tr('框住要轉成牆的線條') : mode === 'move' ? tr('拖曳移動底圖') : '') || (tool === 'wall' && chain ? tr('拖曳或點一下決定終點') : tool === 'opening' ? tr('點牆放置門窗') : tool === 'wall' && !proj.plan.walls.length ? tr('在畫面上拖曳，拉出第一道牆')
+    : w && tool === 'wall' ? tr('剛畫的牆 {a}', { a: fmtLen(wallLength(w, settings.lengthBasis), settings, true) }) : '');
   return (
     <>
-      <canvas ref={canvas} className="canvas" aria-label="平面圖畫布" onPointerDown={down} onPointerMove={move} onPointerUp={up}
+      <canvas ref={canvas} className="canvas" aria-label={tr('平面圖畫布')} onPointerDown={down} onPointerMove={move} onPointerUp={up}
         onPointerCancel={cancel} onPointerLeave={() => { if (!act.current) { snap.current = undefined; redraw(); } }} onContextMenu={e => e.preventDefault()} />
       {hint && <div className="readout" role="status">{hint}</div>}
     </>

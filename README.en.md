@@ -10,7 +10,7 @@
 
 **A free floor plan app that keeps your drawings in your own storage.**
 
-Draw architectural floor plans on your phone, see them in 3D with one tap, and carry on at your computer. W.A.L.L. is a web app you add to your home screen, and it works offline. Its interface is in Traditional Chinese.
+Draw architectural floor plans on your phone, see them in 3D with one tap, and carry on at your computer. W.A.L.L. is a web app you add to your home screen, and it works offline. The interface is available in English and Traditional Chinese; switch in Settings.
 
 ## Free
 
@@ -63,7 +63,7 @@ npx wrangler d1 migrations apply wall-db --local
 npx wrangler dev --port 8787   # API
 npm run dev                    # interface, port 5567
 npm test
-npm run release -- "What changed"
+npm run release -- "這版改了什麼" --en "What changed"
 ```
 
 `npm run release` runs the tests and the build. Only if everything passes does it raise the version, commit and push. A push to `main` deploys the author's site when the `CLOUDFLARE_API_TOKEN` secret is set; other people's copies wait until their owners choose to update.

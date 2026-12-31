@@ -1,3 +1,4 @@
+import { tr } from './core/i18n';
 import * as THREE from 'three';
 import type { Plan, Pt } from './core/types';
 import type { UnderData } from './core/trace';
@@ -170,5 +171,5 @@ export function slice(b: Built, y: number): UnderData | null {
   if (!segs.length) return null;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const s of segs) for (let i = 0; i < 4; i += 2) { x0 = Math.min(x0, s[i]); x1 = Math.max(x1, s[i]); y0 = Math.min(y0, s[i + 1]); y1 = Math.max(y1, s[i + 1]); }
-  return { layers: ['剖面'], lines: segs.map(s => ({ layer: 0, pts: [s[0] - x0, s[1] - y0, s[2] - x0, s[3] - y0] })), w: x1 - x0, h: y1 - y0 };
+  return { layers: [tr('剖面')], lines: segs.map(s => ({ layer: 0, pts: [s[0] - x0, s[1] - y0, s[2] - x0, s[3] - y0] })), w: x1 - x0, h: y1 - y0 };
 }

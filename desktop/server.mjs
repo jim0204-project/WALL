@@ -33,7 +33,7 @@ async function doBackup(keep) {
     const files = filesOf((await r.json()).projects);
     count = files.length;
     if (count) {
-      const base = path.join(cfg.folder, 'WALL 備份'), d = new Date(at), z = n => String(n).padStart(2, '0');
+      const base = path.join(cfg.folder, cfg.backupName || 'WALL 備份'), d = new Date(at), z = n => String(n).padStart(2, '0');
       const name = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
       const tmp = path.join(base, `.${name}`);
       await mkdir(tmp, { recursive: true });
@@ -111,6 +111,9 @@ http.createServer(async (req, res) => {
         let dir;
         if (!/^[a-z2-7]{26}$/.test(b.code ?? '')) return json(res, 400, { error: '還沒有連上雲端，請先完成同步。' });
         try { dir = await usable(b.folder); } catch (e) { return json(res, 400, { error: e.message }); }
+        // 備份子資料夾的名稱跟著介面語言；已經有備份的沿用原本的名稱
+        const names = ['WALL 備份', 'WALL backups'], had = names.find(n => existsSync(path.join(dir, n)));
+        if (had || b.lang) cfg.backupName = had ?? names[b.lang === 'en' ? 1 : 0];
         Object.assign(cfg, { folder: dir, code: b.code });
         save();
         tick();
@@ -153,9 +156,9 @@ http.createServer(async (req, res) => {
     createReadStream(file).on('error', () => res.destroy()).pipe(res);
   } catch (e) { if (!res.headersSent) json(res, 502, { error: String(e.message) }); else res.destroy(); }
 }).on('error', e => {
-  console.error(e.code === 'EADDRINUSE' ? `${PORT} 埠已被其他程式使用，W.A.L.L. 可能已經開著。` : e);
+  console.error(e.code === 'EADDRINUSE' ? `${PORT} 埠已被其他程式使用，W.A.L.L. 可能已經開著。\nPort ${PORT} is in use. W.A.L.L. may already be open.` : e);
   process.exit(1);
-}).listen(PORT, '127.0.0.1', () => console.log(`W.A.L.L. 電腦版：http://localhost:${PORT}`));
+}).listen(PORT, '127.0.0.1', () => console.log(`W.A.L.L. 電腦版 (desktop version): http://localhost:${PORT}`));
 
 tick();
 setInterval(tick, 60e3);

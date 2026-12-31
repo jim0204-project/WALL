@@ -10,7 +10,7 @@
 
 **免費的平面圖 App，圖面存在你自己的地方。**
 
-在手機上畫建築平面圖，一鍵用 3D 查看，回到電腦可以接著畫。W.A.L.L. 是可以加到主畫面的網頁 App，離線也能用。
+在手機上畫建築平面圖，一鍵用 3D 查看，回到電腦可以接著畫。W.A.L.L. 是可以加到主畫面的網頁 App，離線也能用。介面有繁體中文與英文，可以在設定頁切換。
 
 ## 免費
 
@@ -63,7 +63,7 @@ npx wrangler d1 migrations apply wall-db --local
 npx wrangler dev --port 8787   # API
 npm run dev                    # 畫面，5567 埠
 npm test
-npm run release -- "這版改了什麼"
+npm run release -- "這版改了什麼" --en "What changed"
 ```
 
 `npm run release` 會先測試和建置，全部通過才提高版本號、提交並推送。推送到 `main` 後，有設定 `CLOUDFLARE_API_TOKEN` 時會部署原作者的網站；別人的網站要等他們自己選擇更新。
