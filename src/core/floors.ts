@@ -10,7 +10,7 @@ export const levelOf = (plan: Plan) => plan.level ?? 0;
 export const floorsOf = (plan: Plan): Floor[] => [{ level: levelOf(plan), plan }, ...(plan.floors ?? [])].sort((a, b) => a.level - b.level);
 export const floorAt = (plan: Plan, level: number) => floorsOf(plan).find(f => f.level === level)?.plan;
 /** 畫這一層時墊在底下參考的樓層：地面以上看樓下，地下室看樓上 */
-export const guideOf = (plan: Plan) => { const l = levelOf(plan), side = l < 0 ? 1 : -1; return floorAt(plan, l + side) ?? floorAt(plan, l - side); };
+export const guideOf = (plan: Plan) => { const l = levelOf(plan); return floorAt(plan, l < 0 ? l + 1 : l - 1); };
 export const floorName = (level: number, name?: string) => name || (level < 0 ? `B${-level}` : `${level + 1}F`);
 
 /** 把清單組回一張圖，level 那一層為編輯中 */

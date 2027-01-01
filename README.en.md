@@ -6,7 +6,7 @@
 
 [繁體中文](README.md) | English
 
-<img src="docs/intro.en.png" alt="W.A.L.L. introduction: free floor plans, and your data stays yours. Draw on your phone, see it in 3D, and keep plans on your devices and in your own Cloudflare account." width="600">
+<img src="docs/intro.en.png" alt="W.A.L.L. introduction: free floor plans, and your data stays yours. Draw on your phone, add floors, stairs and furniture, see it in 3D, and keep plans on your devices and in your own Cloudflare account." width="600">
 
 **A free floor plan app that keeps your drawings in your own storage.**
 
@@ -33,7 +33,7 @@ Draw architectural floor plans on your phone, see them in 3D with one tap, and c
 - **Doors, windows, columns and beams**: place, resize, rotate and copy with corner handles.
 - **Furniture**: about 170 pieces for living room, kitchen, bedroom, kids, study, bathroom, appliances, leisure and outdoors, all in plan and 3D, and you can change their size.
 - **Floors and stairs**: add floors above or a basement, and reuse the walls you already drew. Stairs come in straight, L-shaped, U-shaped, curved, spiral and other styles, and the app works out the height and depth of each step.
-- **Dimensions and areas**: engineering-style dimension lines you can pull away from the object. Lengths in cm, m, mm or Taiwanese feet; areas in m² or ping.
+- **Dimensions and areas**: engineering-style dimension lines you can pull away from the object. Lengths in cm, m, mm or Taiwan feet; areas in m² or ping.
 - **3D preview**: one tap, with a compass and natural light by place, season and time of day.
 - **Import**: DXF, DWG, SKP, GLB, OBJ, STL and DAE. Original files stay on your device.
 - **Multiple plans**: keep as many as you need and switch between them.
@@ -65,6 +65,7 @@ npx wrangler d1 migrations apply wall-db --local
 npx wrangler dev --port 8787   # API
 npm run dev                    # interface, port 5567
 npm test
+npm run intro                  # redraw the introduction picture
 npm run release -- "這版改了什麼" --en "What changed"
 ```
 

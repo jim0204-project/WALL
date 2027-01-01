@@ -6,7 +6,7 @@
 
 繁體中文 | [English](README.en.md)
 
-<img src="docs/intro.png" alt="W.A.L.L. 介紹圖：免費畫平面圖，資料存在自己手上。手機畫圖、一鍵看 3D，圖面存在你的裝置和你自己的 Cloudflare 帳號。" width="600">
+<img src="docs/intro.png" alt="W.A.L.L. 介紹圖：免費畫平面圖，資料存在自己手上。手機畫圖、加樓層、放樓梯和傢俱，一鍵看 3D，圖面存在你的裝置和你自己的 Cloudflare 帳號。" width="600">
 
 **免費的平面圖 App，圖面存在你自己的地方。**
 
@@ -65,6 +65,7 @@ npx wrangler d1 migrations apply wall-db --local
 npx wrangler dev --port 8787   # API
 npm run dev                    # 畫面，5567 埠
 npm test
+npm run intro                  # 重做這頁的介紹圖
 npm run release -- "這版改了什麼" --en "What changed"
 ```
 

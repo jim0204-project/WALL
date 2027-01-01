@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addFloor, floorAt, floorsOf, goFloor, levelOf, removeFloor, storey, toBase } from './floors';
+import { addFloor, floorAt, floorsOf, goFloor, levelOf, removeFloor, storey, toBase, guideOf } from './floors';
 import { addWall, deleteWall, moveNodes } from './geometry';
 import { newFurniture } from './furniture';
 import { punch } from './punch';
@@ -40,6 +40,10 @@ describe('樓層', () => {
     const down = addFloor(one, -1, false), only = removeFloor(down, 0);
     expect([levels(only), only.floors, only.level]).toEqual([[0], undefined, undefined]);
     expect(removeFloor(one, 0)).toBe(one);
+  });
+  it('參考的牆：樓上看樓下、地下室看樓上，1 樓不看樓上', () => {
+    const up = addFloor(one, 1, true), down = addFloor(goFloor(up, 0), -1, false);
+    expect([guideOf(up), guideOf(goFloor(up, 0)), guideOf(down)].map(g => g && levelOf(g))).toEqual([0, undefined, 0]);
   });
   it('樓高取最高的牆', () => { expect([storey(wall(one, 900, 3300)), storey(emptyPlan(), 2800)]).toEqual([3300, 2800]); });
 });
