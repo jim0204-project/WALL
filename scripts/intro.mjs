@@ -1,5 +1,5 @@
 // 重做 GitHub 首頁的介紹圖：docs/intro.png（中文）與 docs/intro.en.png（英文）
-//   npm run intro
+//   npm run intro        只重做圖。npm run release 每次發布都會自動做一次
 // 會自己開 App、擺好範例房屋、截手機畫面再排版。新功能要放進圖裡時，改下面的範例與 TEXT。
 // 需要 Edge 或 Chrome；裝在別的位置時用環境變數 BROWSER 指定。
 import { spawn } from 'node:child_process';
@@ -10,6 +10,8 @@ import { createServer } from 'vite';
 import { encode } from 'uqr';
 
 const REPO = 'https://github.com/jim0204-project/WALL', PORT = 5577;
+const { version } = JSON.parse(readFileSync('public/version.json', 'utf8'));
+const HAN = /[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/;
 const TEXT = {
   zh: {
     out: 'docs/intro.png', html: 'zh-Hant', lang: 'zh-TW', link: REPO, area: 'ping', fit: '顯示全圖',
@@ -19,7 +21,7 @@ const TEXT = {
     features: [['拖一下就是一面牆', '也能直接輸入長度和角度'], ['尺寸、坪數自動算', '公分、公尺、台尺都能用'], ['加樓層、放樓梯', '3D 一次看到整棟'], ['170 種傢俱可以擺', '平面和 3D 都看得到'], ['看陽光照進哪裡', '可選地點、季節和時間'], ['讀 CAD、SketchUp', '原檔留在你的裝置，不上傳']],
     free: ['免費', '沒有付費版<br>沒有廣告<br>用免費的雲端帳號<br>就能架設'],
     own: ['資料自己存', '存在你的裝置和你自己的<br>Cloudflare 帳號，作者看不到<br>可備份到 iCloud、<br>Google 雲端硬碟或電腦'],
-    note: '', cost: '0 元', scan: '掃描看架設步驟',
+    note: '介面有繁體中文與英文', version: `${version} 版`, cost: '0 元', scan: '掃描看架設步驟',
   },
   en: {
     out: 'docs/intro.en.png', html: 'en', lang: 'en-US', link: `${REPO}/blob/main/README.en.md`, area: 'm2', fit: 'Fit to screen',
@@ -29,7 +31,7 @@ const TEXT = {
     features: [['Drag to draw walls', 'Or type length and angle'], ['Automatic dimensions', 'Lengths and room areas'], ['Floors and stairs', 'See the whole house in 3D'], ['170 pieces of furniture', 'Shown in the plan and in 3D'], ['See where the sun falls', 'By place, season and time'], ['Reads CAD &amp; SketchUp', 'Originals stay on your device']],
     free: ['Free', 'No paid version<br>No ads<br>Runs on free<br>cloud accounts'],
     own: ['Your own storage', 'On your devices and in your own<br>Cloudflare account. The author<br>cannot see it. Back up to iCloud,<br>Google Drive or your computer.'],
-    note: 'In English and Traditional Chinese', cost: '$0', scan: 'Scan to set it up',
+    note: 'In English and Traditional Chinese', version: `Version ${version}`, cost: '$0', scan: 'Scan to set it up',
   },
 };
 
@@ -91,6 +93,12 @@ async function open(w, h, scale, lang, port) {
   };
 }
 
+/** 英文畫面不能出現中文 */
+async function same(p, t) {
+  const left = t.html === 'en' ? (await p.js('document.body.innerText')).split('\n').filter(s => HAN.test(s)) : [];
+  if (left.length) throw new Error(`英文畫面還有中文：${left.join('、')}`);
+}
+
 async function screens(t, port) {
   const p = await open(430, 932, 3, t.lang, port);
   try {
@@ -107,10 +115,12 @@ async function screens(t, port) {
     await p.js(`document.querySelector('[aria-label="${t.fit}"]').click()`);
     await sleep(1500);
     const flat = await p.shot();
+    await same(p, t);
     await p.js(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === '3D').click()`);
     await sleep(3000);
     await p.js(`{ const i = [...document.querySelectorAll('.sheet input[type=range]')].at(-1); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 69); i.dispatchEvent(new Event('input', { bubbles: true })); }`);
     await sleep(3000);
+    await same(p, t);
     return [flat, await p.shot()];
   } finally { await p.close(); }
 }
@@ -141,6 +151,7 @@ h2{font-size:42px;font-weight:900;line-height:1.2}
 <h1 class="a">${t.title}</h1>
 <p class="a sub">${t.sub}</p>
 ${img(readFileSync('public/icon-512.png').toString('base64'), ' class="a" style="right:52px;top:52px;width:200px;border-radius:44px;border:3px solid #fff"')}
+<p class="a" style="right:60px;top:283px;font-size:23px;font-weight:700;color:#ffc83d">${t.version}</p>
 <svg class="a plan" width="1080" height="1440" fill="none">
  <path d="M52 352H1028V1348H52z" fill="#1c56bd" fill-opacity=".55"/>
  <path d="M52 352H1028V1348H560M480 1348H52V352M52 1052H130M210 1052H700M780 1052H1028M332 1052V1348M770 1052V1348" stroke="#fff" stroke-width="16" stroke-linecap="square"/>
@@ -170,6 +181,15 @@ async function make(t, port) {
     // 字太長會蓋到旁邊，先擋下來
     const over = await p.js(`[...document.querySelectorAll('.feat b, .feat span, .room h2, .room p')].filter(e => { const r = document.createRange(); r.selectNodeContents(e); const box = e.parentElement.getBoundingClientRect(), k = r.getBoundingClientRect(); return k.right > box.right + 1 || e.matches('.feat *') && k.height > 50; }).map(e => e.textContent)`);
     if (over.length) throw new Error(`這些字放不下：${over.join('、')}`);
+    // 手機畫面是空的就停下來，不把壞掉的圖放上去
+    const drawn = await p.js(`[...document.querySelectorAll('.phone img')].map(i => {
+      const c = document.createElement('canvas'), w = c.width = 86, h = c.height = 186, g = c.getContext('2d');
+      g.drawImage(i, 0, 0, w, h);
+      const d = g.getImageData(0, 30, w, 85).data, count = {};
+      for (let k = 0; k < d.length; k += 4) { const q = [d[k] >> 5, d[k + 1] >> 5, d[k + 2] >> 5]; count[q] = (count[q] ?? 0) + 1; }
+      return 1 - Math.max(...Object.values(count)) / (d.length / 4);
+    })`);
+    if (drawn.length !== 2 || drawn.some(v => v < .1)) throw new Error(`${t.out} 的手機畫面沒有畫出來`);
     writeFileSync(t.out, Buffer.from(await p.shot(), 'base64'));
     console.log(t.out);
   } finally { await p.close(); }

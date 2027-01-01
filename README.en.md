@@ -65,11 +65,11 @@ npx wrangler d1 migrations apply wall-db --local
 npx wrangler dev --port 8787   # API
 npm run dev                    # interface, port 5567
 npm test
-npm run intro                  # redraw the introduction picture
+npm run intro                  # redraw the introduction pictures
 npm run release -- "這版改了什麼" --en "What changed"
 ```
 
-`npm run release` runs the tests and the build. Only if everything passes does it raise the version, commit and push. A push to `main` deploys the author's site when the `CLOUDFLARE_API_TOKEN` secret is set; other people's copies wait until their owners choose to update.
+`npm run release` runs the tests and the build, and redraws the introduction pictures in both languages from the current app. Only if everything passes does it raise the version, commit and push. A push to `main` deploys the author's site when the `CLOUDFLARE_API_TOKEN` secret is set; other people's copies wait until their owners choose to update.
 
 | Folder | Contents |
 | --- | --- |

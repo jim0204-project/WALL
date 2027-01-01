@@ -2,7 +2,7 @@
 
 [繁體中文](自己架設.md) | English
 
-You will get your own web address. Plans and sync codes live only on your devices and in your own Cloudflare account.
+You will get your own web address. Plans and sync codes live only on your devices and in your own Cloudflare account. The author cannot see them.
 
 Everything here is free. You need two free accounts, [Cloudflare](https://dash.cloudflare.com/sign-up) and [GitHub](https://github.com/signup). Setup is done once and is easier on a computer.
 

@@ -65,11 +65,11 @@ npx wrangler d1 migrations apply wall-db --local
 npx wrangler dev --port 8787   # API
 npm run dev                    # 畫面，5567 埠
 npm test
-npm run intro                  # 重做這頁的介紹圖
+npm run intro                  # 重做中英文介紹圖
 npm run release -- "這版改了什麼" --en "What changed"
 ```
 
-`npm run release` 會先測試和建置，全部通過才提高版本號、提交並推送。推送到 `main` 後，有設定 `CLOUDFLARE_API_TOKEN` 時會部署原作者的網站；別人的網站要等他們自己選擇更新。
+`npm run release` 會先測試、建置，並用最新畫面重做中英文介紹圖，全部通過才提高版本號、提交並推送。推送到 `main` 後，有設定 `CLOUDFLARE_API_TOKEN` 時會部署原作者的網站；別人的網站要等他們自己選擇更新。
 
 | 資料夾 | 內容 |
 | --- | --- |

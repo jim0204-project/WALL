@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 const CONFIG = 'wrangler.site.jsonc', DB = 'wall-db', UPSTREAM = 'jim0204-project/WALL';
 const wrangler = (args, show = true) => {
   const r = spawnSync(process.execPath, [path.resolve('node_modules/wrangler/bin/wrangler.js'), ...args], { encoding: 'utf8', stdio: ['ignore', show ? 'inherit' : 'pipe', 'inherit'] });
-  if (r.status !== 0) throw new Error(`wrangler ${args.slice(0, 3).join(' ')} 失敗`);
+  if (r.status !== 0) throw new Error(`wrangler ${args.slice(0, 3).join(' ')} 失敗 (failed)`);
   return r.stdout;
 };
 
@@ -19,7 +19,7 @@ export function database(run) {
   const find = () => { const t = run(['d1', 'list', '--json'], false); return JSON.parse(t.slice(t.indexOf('['))).find(d => d.name === DB)?.uuid; };
   let id = find();
   if (!id) { run(['d1', 'create', DB], false); id = find(); }
-  if (!id) throw new Error('找不到也無法建立資料庫。請確認權杖有 D1 的編輯權限。');
+  if (!id) throw new Error('找不到也無法建立資料庫。請確認權杖有 D1 的編輯權限。\nThe database was not found and could not be created. Check that the token can edit D1.');
   return id;
 }
 /** repo 是執行部署的 GitHub 倉庫；不是原作者的就讓 App 詢問使用者要不要更新 */
@@ -43,7 +43,7 @@ async function api(p, body) {
 async function account() {
   if (process.env.CLOUDFLARE_ACCOUNT_ID) return process.env.CLOUDFLARE_ACCOUNT_ID;
   const list = await api('accounts');
-  if (list.length !== 1) throw new Error(list.length ? '這個權杖可以管理多個帳號。請重做一個只選一個帳號的權杖。' : '權杖無效或權限不足。請依說明重做一個。');
+  if (list.length !== 1) throw new Error(list.length ? '這個權杖可以管理多個帳號。請重做一個只選一個帳號的權杖。\nThis token can manage more than one account. Create a new token for a single account.' : '權杖無效或權限不足。請依說明重做一個。\nThe token is not valid or lacks permissions. Create a new one as described in docs/self-hosting.md.');
   return (process.env.CLOUDFLARE_ACCOUNT_ID = list[0].id);
 }
 async function wanted() {

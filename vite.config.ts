@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react';
 
 // DWG 解析器的 wasm 原樣複製到固定路徑（帶版本號，方便長期快取）
 const dwg = `/vendor/dwgdxf-${JSON.parse(readFileSync('node_modules/dwgdxf/package.json', 'utf8')).version}`;
-cpSync('node_modules/dwgdxf/dist/wasm', `public${dwg}`, { recursive: true, filter: f => !f.endsWith('.d.ts') });
+cpSync('node_modules/dwgdxf/dist/wasm', `public${dwg}`, { recursive: true, force: false, filter: f => !f.endsWith('.d.ts') });
 
 // 安裝時就先快取 3D 與介面程式，第一次離線也能用
 const precache: Plugin = {
