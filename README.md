@@ -15,6 +15,7 @@
 ## 免費
 
 - 全部功能都能免費使用，沒有付費版，也沒有廣告。
+- 程式碼以 [MIT 授權](LICENSE)開放，可以自由使用、修改與散布。
 - 需要的 Cloudflare 與 GitHub 帳號，用免費方案就夠。
 - 用 Cloudflare 免費方案時，超過[每日額度](https://developers.cloudflare.com/workers/platform/pricing/)只會暫停同步到額度重置，不會產生費用。
 
@@ -78,3 +79,7 @@ npm run release -- "這版改了什麼" --en "What changed"
 | `worker/` | 同步 API 與每日快照（Cloudflare Workers 與 D1） |
 | `desktop/` | Windows 電腦版伺服器、存檔資料夾與定時備份 |
 | `scripts/` | 發布與部署 |
+
+## 授權
+
+[MIT License](LICENSE)。可以自由使用、修改、散布，也能用在商業用途，只要保留原本的著作權與授權聲明。程式按現況提供，不附任何保證。條文以英文原文為準。

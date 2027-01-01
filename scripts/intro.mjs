@@ -21,7 +21,7 @@ const TEXT = {
     features: [['拖一下就是一面牆', '也能直接輸入長度和角度'], ['尺寸、坪數自動算', '公分、公尺、台尺都能用'], ['加樓層、放樓梯', '3D 一次看到整棟'], ['170 種傢俱可以擺', '平面和 3D 都看得到'], ['看陽光照進哪裡', '可選地點、季節和時間'], ['讀 CAD、SketchUp', '原檔留在你的裝置，不上傳']],
     free: ['免費', '沒有付費版<br>沒有廣告<br>用免費的雲端帳號<br>就能架設'],
     own: ['資料自己存', '存在你的裝置和你自己的<br>Cloudflare 帳號，作者看不到<br>可備份到 iCloud、<br>Google 雲端硬碟或電腦'],
-    note: '介面有繁體中文與英文', version: `${version} 版`, cost: '0 元', scan: '掃描看架設步驟',
+    mit: 'MIT 授權，開放原始碼', note: '介面有繁體中文與英文', version: `${version} 版`, cost: '0 元', scan: '掃描看架設步驟',
   },
   en: {
     out: 'docs/intro.en.png', html: 'en', lang: 'en-US', link: `${REPO}/blob/main/README.en.md`, area: 'm2', fit: 'Fit to screen',
@@ -31,7 +31,7 @@ const TEXT = {
     features: [['Drag to draw walls', 'Or type length and angle'], ['Automatic dimensions', 'Lengths and room areas'], ['Floors and stairs', 'See the whole house in 3D'], ['170 pieces of furniture', 'Shown in the plan and in 3D'], ['See where the sun falls', 'By place, season and time'], ['Reads CAD &amp; SketchUp', 'Originals stay on your device']],
     free: ['Free', 'No paid version<br>No ads<br>Runs on free<br>cloud accounts'],
     own: ['Your own storage', 'On your devices and in your own<br>Cloudflare account. The author<br>cannot see it. Back up to iCloud,<br>Google Drive or your computer.'],
-    note: 'In English and Traditional Chinese', version: `Version ${version}`, cost: '$0', scan: 'Scan to set it up',
+    mit: 'Open source, MIT License', note: 'In English and Traditional Chinese', version: `Version ${version}`, cost: '$0', scan: 'Scan to set it up',
   },
 };
 
@@ -69,7 +69,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 /** 開一個獨立的瀏覽器畫面，用完連同暫存資料一起清掉 */
 async function open(w, h, scale, lang, port) {
   const dir = mkdtempSync(join(tmpdir(), 'wall-intro-'));
-  const proc = spawn(BROWSER, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${dir}`, '--no-first-run', '--enable-unsafe-swiftshader', '--hide-scrollbars', `--lang=${lang}`, `--accept-lang=${lang}`, 'about:blank'], { stdio: 'ignore' });
+  const proc = spawn(BROWSER, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${dir}`, '--no-first-run', '--enable-unsafe-swiftshader', '--hide-scrollbars', `--window-size=${w},${h}`, `--lang=${lang}`, `--accept-lang=${lang}`, 'about:blank'], { stdio: 'ignore' });
   const clean = () => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 }); } catch { /* 瀏覽器還沒放開檔案，留給系統清 */ } };
   let tab;
   for (let i = 0; i < 60 && !tab; i++) { await sleep(250); tab = await fetch(`http://127.0.0.1:${port}/json`).then(r => r.json()).then(l => l.find(x => x.type === 'page')).catch(() => null); }
@@ -88,7 +88,16 @@ async function open(w, h, scale, lang, port) {
   };
   return {
     js, go: async url => { await send('Page.navigate', { url }); await sleep(2500); },
-    shot: async () => (await send('Page.captureScreenshot', { format: 'png' })).data,
+    // 連續兩張一樣才算畫好，瀏覽器偶爾會截到拼貼錯亂的畫面
+    shot: async () => {
+      for (let i = 0, last; i < 10; i++) {
+        const { data } = await send('Page.captureScreenshot', { format: 'png' });
+        if (data === last) return data;
+        last = data;
+        await sleep(400);
+      }
+      throw new Error('畫面一直在變，截不到穩定的圖');
+    },
     close: async () => { await send('Browser.close').catch(() => {}); ws.close(); await sleep(800); clean(); },
   };
 }
@@ -165,6 +174,7 @@ ${img(readFileSync('public/icon-512.png').toString('base64'), ' class="a" style=
 <div class="a feat">${t.features.map(([b, span]) => `<div><b>${b}</b><span>${span}</span></div>`).join('')}</div>
 <div class="a room" style="left:78px;width:240px"><h2>${t.free[0]}</h2><p>${t.free[1]}</p></div>
 <div class="a room" style="left:362px;width:390px"><h2>${t.own[0]}</h2><p>${t.own[1]}</p></div>
+<p class="a" style="left:78px;top:1301px;font-size:20px;color:#dbe7ff;white-space:nowrap">${t.mit}</p>
 <p class="a" style="left:362px;top:1301px;font-size:20px;color:#dbe7ff">${t.note}</p>
 <div class="a" style="left:816px;top:1080px;width:164px;height:164px;background:#fff;padding:12px"><svg viewBox="0 0 ${q.size} ${q.size}" width="140" height="140" shape-rendering="crispEdges"><path d="${qr}" fill="#072a6b"/></svg></div>
 <p class="a" style="left:780px;top:1256px;width:236px;text-align:center;font-size:26px;font-weight:800">${t.scan}</p>
@@ -172,8 +182,24 @@ ${img(readFileSync('public/icon-512.png').toString('base64'), ' class="a" style=
 </body></html>`;
 }
 
-async function make(t, port) {
-  const shots = await screens(t, port), p = await open(1080, 1440, 2, t.lang, port + 1);
+/** 兩種語言的房子應該一模一樣，只有字不同；回傳平面、3D 各有多少比例不同，以及各自有多少比例不是底色 */
+const compare = async all => {
+  const p = await open(800, 600, 1, 'en-US', 9462);
+  return p.js(`(async () => {
+  const read = async data => {
+    const i = new Image(); i.src = 'data:image/png;base64,' + data; await i.decode();
+    const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = 86; c.height = 186; g.drawImage(i, 0, 0, 86, 186);
+    return g.getImageData(0, 30, 86, 85).data;
+  };
+  const gap = (a, k, b, m) => Math.abs(a[k] - b[m]) + Math.abs(a[k + 1] - b[m + 1]) + Math.abs(a[k + 2] - b[m + 2]) > 60;
+  const share = (d, test) => { let n = 0; for (let k = 0; k < d.length; k += 4) if (test(k)) n++; return n / (d.length / 4); };
+  const [a, b] = await Promise.all(${JSON.stringify(all)}.map(l => Promise.all(l.map(read))));
+  return a.map((x, i) => ({ differ: share(x, k => gap(x, k, b[i], k)), drawn: Math.min(share(x, k => gap(x, k, x, 0)), share(b[i], k => gap(b[i], k, b[i], 0))) }));
+})()`).finally(p.close);
+};
+
+async function poster(t, shots, port) {
+  const p = await open(1080, 1440, 2, t.lang, port);
   try {
     await p.js(`document.open(); document.write(${JSON.stringify(page(t, shots))}); document.close()`);
     await sleep(500);
@@ -181,17 +207,7 @@ async function make(t, port) {
     // 字太長會蓋到旁邊，先擋下來
     const over = await p.js(`[...document.querySelectorAll('.feat b, .feat span, .room h2, .room p')].filter(e => { const r = document.createRange(); r.selectNodeContents(e); const box = e.parentElement.getBoundingClientRect(), k = r.getBoundingClientRect(); return k.right > box.right + 1 || e.matches('.feat *') && k.height > 50; }).map(e => e.textContent)`);
     if (over.length) throw new Error(`這些字放不下：${over.join('、')}`);
-    // 手機畫面是空的就停下來，不把壞掉的圖放上去
-    const drawn = await p.js(`[...document.querySelectorAll('.phone img')].map(i => {
-      const c = document.createElement('canvas'), w = c.width = 86, h = c.height = 186, g = c.getContext('2d');
-      g.drawImage(i, 0, 0, w, h);
-      const d = g.getImageData(0, 30, w, 85).data, count = {};
-      for (let k = 0; k < d.length; k += 4) { const q = [d[k] >> 5, d[k + 1] >> 5, d[k + 2] >> 5]; count[q] = (count[q] ?? 0) + 1; }
-      return 1 - Math.max(...Object.values(count)) / (d.length / 4);
-    })`);
-    if (drawn.length !== 2 || drawn.some(v => v < .1)) throw new Error(`${t.out} 的手機畫面沒有畫出來`);
-    writeFileSync(t.out, Buffer.from(await p.shot(), 'base64'));
-    console.log(t.out);
+    return await p.shot();
   } finally { await p.close(); }
 }
 
@@ -199,4 +215,16 @@ if (!BROWSER) throw new Error('找不到 Edge 或 Chrome，請用環境變數 BR
 // 範例只留在暫存的瀏覽器裡，所以不接同步 API
 const server = await createServer({ logLevel: 'silent', server: { port: PORT, proxy: { '/api': 'http://127.0.0.1:9' } } });
 await server.listen();
-try { await Promise.all(Object.values(TEXT).map((t, i) => make(t, 9460 + i * 2))); } finally { await server.close(); }
+try {
+  const texts = Object.values(TEXT);
+  let shots;
+  for (let n = 1; !shots; n++) {
+    const got = await Promise.all(texts.map((t, i) => screens(t, 9460 + i))), check = await compare(got);
+    if (check.every(c => c.differ < .1 && c.drawn > .1)) shots = got;
+    else if (n === 3) throw new Error('手機畫面截了三次都不對，介紹圖沒有更新');
+  }
+  const done = await Promise.all(texts.map((t, i) => poster(t, shots[i], 9463 + i)));
+  const [whole] = await compare(done.map(d => [d]));
+  if (whole.differ > .25) throw new Error('排好的兩張圖差太多，介紹圖沒有更新');
+  texts.forEach((t, i) => { writeFileSync(t.out, Buffer.from(done[i], 'base64')); console.log(t.out); });
+} finally { await server.close(); }

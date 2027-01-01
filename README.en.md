@@ -15,6 +15,7 @@ Draw architectural floor plans on your phone, see them in 3D with one tap, and c
 ## Free
 
 - Every feature is free to use. There is no paid version and there are no ads.
+- The code is open source under the [MIT License](LICENSE): free to use, change and share.
 - The free plans of Cloudflare and GitHub are enough.
 - On Cloudflare's free plan, going over the [daily limits](https://developers.cloudflare.com/workers/platform/pricing/) only pauses syncing until they reset. It doesn't cost you anything.
 
@@ -78,3 +79,7 @@ npm run release -- "這版改了什麼" --en "What changed"
 | `worker/` | Sync API and daily snapshots (Cloudflare Workers and D1) |
 | `desktop/` | Windows desktop server, folder saving and scheduled backups |
 | `scripts/` | Release and deployment |
+
+## License
+
+[MIT License](LICENSE). You may use, change and share it, including commercially, as long as you keep the original copyright and license notice. The software is provided as is, without warranty of any kind.
