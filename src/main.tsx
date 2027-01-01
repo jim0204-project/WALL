@@ -3,6 +3,8 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNod
 import { createRoot } from 'react-dom/client';
 import { Editor } from './Editor';
 import { FurnitureLibrary, Inspector, ProjectsPage, SettingsPage } from './Panels';
+import { FloorPanel } from './Floors';
+import { floorName, floorsOf, levelOf } from './core/floors';
 import type { Plan } from './core/types';
 import { deleteWall } from './core/geometry';
 import { removeItem } from './core/handles';
@@ -53,6 +55,7 @@ function App() {
   const [fitKey, setFit] = useState(0);
   const [fixed, setFixed] = useState<string>();
   const [turn, setTurn] = useState<string>();
+  const [floors, setFloors] = useState(false);
   const sel = useStore(s => s.sel);
   const [busy, setBusy] = useState(false);
   const [model, setModel] = useState<{ built: Built; name: string } | null>(null);
@@ -85,8 +88,8 @@ function App() {
     } catch (e) { console.warn(e); setState({ notice: importError(e, f.name) }); }
     setBusy(false);
   };
-  const pick = (t: Tool) => setState({ mode: null, calib: null, tool: t, sel: null, chain: null, detach: false });
-  useEffect(() => setTurn(undefined), [sel?.id]);
+  const pick = (t: Tool) => { setFloors(false); setState({ mode: null, calib: null, tool: t, sel: null, chain: null, detach: false }); };
+  useEffect(() => { setTurn(undefined); if (sel) setFloors(false); }, [sel?.id]);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -108,7 +111,8 @@ function App() {
     return () => { window.removeEventListener('keydown', key); vv?.removeEventListener('resize', kb); vv?.removeEventListener('scroll', kb); };
   }, [page, model, join]);
 
-  const empty = !project.plan.walls.length && !project.plan.columns.length && !project.plan.beams.length && !project.plan.furniture.length;
+  const level = levelOf(project.plan), here = floorName(level, project.plan.floorName);
+  const empty = floorsOf(project.plan).every(({ plan: p }) => !p.walls.length && !p.columns.length && !p.beams.length && !p.furniture.length);
   const activeTurn = turn && sel?.type === 'node' ? turn : undefined;
   return (
     <>
@@ -125,6 +129,7 @@ function App() {
       {(notice || busy) && <p className="toast" role="status">{busy ? tr('正在讀取檔案') : notice}</p>}
       <div className="bottom">
         <div className="float">
+          <button className="btn floor" aria-label={tr('樓層：{a}', { a: here })} aria-expanded={floors} onClick={() => { setFloors(!floors); setState({ tool: 'select', sel: null, chain: null, mode: null, calib: null, detach: false }); }}><I><path d="M3 8l9-5 9 5-9 5zM3 12.5l9 5 9-5M3 17l9 5 9-5" /></I><span>{here}</span></button>
           {chain && tool === 'wall' && <button className="btn" onClick={() => setState({ chain: null })}>{tr('結束連續畫')}</button>}
           {project.plan.underlay && sel?.type !== 'underlay' && <button className="btn" onClick={() => setState({ tool: 'select', chain: null, sel: { type: 'underlay', id: 'underlay' } })}>{tr('底圖')}</button>}
           <span className="grow" />
@@ -132,6 +137,7 @@ function App() {
         </div>
         <Inspector fixed={fixed} setFixed={setFixed} turn={turn} setTurn={setTurn} />
         {tool === 'furniture' && !sel && <FurnitureLibrary />}
+        {floors && !sel && tool === 'select' && <FloorPanel onClose={() => setFloors(false)} />}
         <nav className="tools" aria-label={tr('工具')}>
           {TOOLS.map(([t, label, k, icon]) => <button key={t} aria-pressed={tool === t} title={tr('{a}（{k}）', { a: tr(label), k: k.toUpperCase() })} onClick={() => pick(t)}>{icon}<span>{tr(label)}</span></button>)}
         </nav>

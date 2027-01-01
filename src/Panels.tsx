@@ -1,8 +1,11 @@
 import { LANG_LABEL, LANGS, locale, tr } from './core/i18n';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { LengthUnit, Project, Settings } from './core/types';
+import type { LengthUnit, Project, Pt, Settings } from './core/types';
 import { angleBetween, deleteWall, dist, nodeMap, otherEnd, setAngle, stretchWall, sub, uid, wallsAt } from './core/geometry';
-import { againstWall, CATALOG, GROUPS, itemOf, KINDS, newFurniture, resizeFurniture, partPolygon, partsOf, type FurnitureKind } from './core/furniture';
+import { againstWall, CATALOG, GROUPS, itemOf, KINDS, newFurniture, resizeFurniture, stairsOf, type FurnitureKind } from './core/furniture';
+import { hasRun, MAX_STEPS, minSteps } from './core/stairs';
+import { floorsOf, storey } from './core/floors';
+import { areaOf } from './Floors';
 import { viewCenter } from './Editor';
 import { setFolder } from './folder';
 import { local } from './local';
@@ -12,7 +15,7 @@ import { removeUnder, safeName, saveFile } from './files';
 import { BackupPanel, Snapshots, SyncPanel } from './SyncPanel';
 import { wallLength } from './core/shape';
 import { editLen, fmtArea, fmtLen, parseLen, UNIT_NAME } from './core/units';
-import { shapeOf } from './render';
+import { outlineOf, shapeOf } from './render';
 import {
   commit, deleteProject, exportText, getState, importBackup, importProject, loadProject, markSaved, newProject, openProject, renameProject, setState, updateSettings, useStore,
 } from './store';
@@ -176,24 +179,34 @@ export function Inspector({ fixed, setFixed, turn, setTurn }: {
     if (!f || !it) return null;
     const put = (next: typeof f) => commit({ ...plan, furniture: plan.furniture.map(k => (k === f ? next : k)) });
     const patch = (p: Partial<typeof f>) => put({ ...f, ...p });
+    const st = stairsOf(f), high = storey(plan, settings.wallHeight), turns = !it.circle || it.spin, lifted = it.z !== undefined;
+    const deg = turns && <Field label={tr('角度')} suffix={tr('度')} value={String(Number(f.rot.toFixed(1)))} parse={s => (s.trim() && Math.abs(Number(s)) <= 360 ? Number(s) : null)} onSet={v => patch({ rot: (v + 360) % 360 })} />;
+    const len = (mm: number) => fmtLen(mm, settings);
     return wrap(tr(it.name), <>
-      <div className={it.circle ? 'grid2' : 'grid3'}>
+      <div className={it.circle && !st ? 'grid2' : 'grid3'}>
         <LenField label={it.circle ? tr('直徑') : it.wLabel ? tr(it.wLabel) : tr('寬')} mm={f.w} min={100} max={10000} onSet={v => put(resizeFurniture(shape.walls, f, it.circle ? { w: v, d: v } : { w: v }))} />
-        {!it.circle && <LenField label={tr('深')} mm={f.d} min={100} max={10000} onSet={v => put(resizeFurniture(shape.walls, f, { d: v }))} />}
-        <LenField label={it.hLabel ? tr(it.hLabel) : tr('高')} mm={f.h} min={100} max={5000} onSet={v => patch({ h: v })} />
+        {!it.circle && <LenField label={tr('深')} mm={f.d} min={30} max={10000} onSet={v => put(resizeFurniture(shape.walls, f, { d: v }))} />}
+        <LenField label={it.hLabel ? tr(it.hLabel) : tr('高')} mm={f.h} min={5} max={10000} onSet={v => patch({ h: v })} />
+        {st && <Field label={tr('階數')} suffix={tr('階')} value={String(st.n)} onSet={v => patch({ steps: v })}
+          parse={s => { const v = Number(s); return Number.isInteger(v) && v >= minSteps(it.stair!) && v <= MAX_STEPS ? v : null; }} />}
+        {st && hasRun(it.stair!) && <LenField label={tr('梯寬')} mm={st.run} min={300} max={5000} onSet={v => patch({ run: v })} />}
+        {lifted && <LenField label={tr('離地')} mm={f.z ?? it.z!} min={0} max={10000} onSet={v => patch({ z: v })} />}
+        {(st || lifted) && deg}
       </div>
+      {st && <p className="note">{tr('每階高 {a}、深 {b}', { a: len(st.rise), b: fmtLen(st.going, settings, true) })}{st.rise > 200.5 ? tr('，偏陡，可以增加階數') : st.going < 209.5 ? tr('，踏板偏淺，可以加長樓梯') : ''}</p>}
       <div className="row turn">
-      {!it.circle && <Field label={tr('角度')} suffix={tr('度')} value={String(Number(f.rot.toFixed(1)))} parse={s => (s.trim() && Math.abs(Number(s)) <= 360 ? Number(s) : null)} onSet={v => patch({ rot: (v + 360) % 360 })} />}
+      {!(st || lifted) && deg}
       <div className="chips">
-        {!it.circle && <button className="chip" onClick={() => patch({ rot: (f.rot + 90) % 360 })}>{tr('轉 90°')}</button>}
+        {turns && <button className="chip" onClick={() => patch({ rot: (f.rot + 90) % 360 })}>{tr('轉 90°')}</button>}
         {plan.walls.length > 0 && <button className="chip" onClick={() => { const n = againstWall(shape.walls, f); if (n) put(n); }}>{tr('背靠牆')}</button>}
         {it.handed && <button className="chip" onClick={() => patch({ flip: !f.flip })}>{tr('左右對調')}</button>}
-        <button className="chip" onClick={() => {
+        {it.climb && f.h !== high && <button className="chip" onClick={() => patch({ h: high, steps: undefined })}>{tr('對齊樓高')}</button>}
+        {!st && <button className="chip" onClick={() => {
           // 複製品放在右手邊，剛好相鄰
           const r = f.rot * Math.PI / 180, id = uid();
           commit({ ...plan, furniture: [...plan.furniture, { ...f, id, x: f.x + Math.cos(r) * f.w, y: f.y + Math.sin(r) * f.w }] });
           setState({ sel: { type: 'furniture', id } });
-        }}>{tr('複製')}</button>
+        }}>{tr('複製')}</button>}
       </div></div>
     </>, () => commit({ ...plan, furniture: plan.furniture.filter(k => k !== f) }));
   }
@@ -229,27 +242,40 @@ export function Inspector({ fixed, setFixed, turn, setTurn }: {
     <NameField key={r.key + r.name} name={r.name} onSet={rename} />);
 }
 
-const THUMBS = Object.fromEntries(KINDS.map(kind => {
-  const f = { ...CATALOG[kind], kind, x: 0, y: 0, rot: 0 }, m = Math.max(f.w, f.d) / 2 * 1.06;
-  return [kind, <svg key={kind} viewBox={`${-m} ${-m} ${m * 2} ${m * 2}`} aria-hidden="true">
-    {partsOf(f).map((p, i) => <polygon key={i} points={partPolygon(f, p).map(q => `${q.x},${q.y}`).join(' ')} />)}</svg>];
-}));
+const thumbs = new Map<FurnitureKind, ReactNode>();
+/** 縮圖，用到那一類才畫 */
+function thumb(kind: FurnitureKind): ReactNode {
+  let t = thumbs.get(kind);
+  if (!t) {
+    const f = { ...newFurniture(kind, { x: 0, y: 0 }), id: kind }, m = Math.max(f.w, f.d) / 2 * 1.06, pts = (ps: Pt[]) => ps.map(q => `${q.x},${q.y}`).join(' '), st = stairsOf(f);
+    thumbs.set(kind, (t = <svg viewBox={`${-m} ${-m} ${m * 2} ${m * 2}`} aria-hidden="true">
+      {(st?.treads ?? outlineOf(f)).map((ps, i) => <polygon key={i} points={pts(ps)} />)}{st && <polyline points={pts(st.path)} />}</svg>));
+  }
+  return t;
+}
 
 export function FurnitureLibrary() {
-  const [group, setGroup] = useState(GROUPS[0]);
+  const [group, setGroup] = useState(GROUPS[0]), list = useRef<HTMLDivElement>(null);
+  useEffect(() => { list.current!.scrollTop = 0; }, [group]);
   const add = (kind: FurnitureKind) => {
-    const { plan } = getState().project, at = viewCenter();
+    const { project: { plan }, settings } = getState(), at = viewCenter();
     while (plan.furniture.some(k => dist(k, at) < 150)) { at.x += 300; at.y += 300; } // 不要整個疊在前一件上
-    const f = newFurniture(kind, at);
+    let f = newFurniture(kind, at);
+    if (itemOf(kind)!.climb) {
+      // 樓梯剛好到上一層；直梯的長度跟著階數
+      f = { ...f, h: storey(plan, settings.wallHeight) };
+      const st = stairsOf(f);
+      if (kind === 'stair' && st) f = { ...f, d: (st.n - 1) * 260 };
+    }
     commit({ ...plan, furniture: [...plan.furniture, f] });
     setState({ sel: { type: 'furniture', id: f.id }, tool: 'select' });
   };
   return (
     <section className="sheet" aria-label={tr('傢俱庫')}>
       <header><h2>{tr('傢俱庫')}</h2><button className="text" onClick={() => setState({ tool: 'select' })}>{tr('完成')}</button></header>
-      <div className="seg" role="group" aria-label={tr('分類')}>{GROUPS.map(k => <button key={k} aria-pressed={k === group} onClick={() => setGroup(k)}>{tr(`${k}|g`)}</button>)}</div>
-      <div className="lib">
-        {KINDS.filter(k => CATALOG[k].group === group).map(k => <button key={k} onClick={() => add(k)}>{THUMBS[k]}<span>{tr(CATALOG[k].name)}</span></button>)}
+      <div className="seg two" role="group" aria-label={tr('分類')}>{GROUPS.map(k => <button key={k} aria-pressed={k === group} onClick={() => setGroup(k)}>{tr(`${k}|g`)}</button>)}</div>
+      <div className="lib" ref={list}>
+        {KINDS.filter(k => CATALOG[k].group === group).map(k => <button key={k} onClick={() => add(k)}>{thumb(k)}<span>{tr(CATALOG[k].name)}</span></button>)}
       </div>
     </section>
   );
@@ -385,8 +411,8 @@ export function ProjectsPage({ onClose, onImport }: { onClose: () => void; onImp
   const [error, setError] = useState('');
   const input = useRef<HTMLInputElement>(null), cad = useRef<HTMLInputElement>(null);
   useEffect(() => setName(project.name), [project.id, project.name]);
-  const rooms = shapeOf(project.plan, settings.areaBasis).rooms;
-  const total = rooms.reduce((s, r) => s + (settings.areaBasis === 'net' ? r.net : r.center), 0);
+  const all = floorsOf(project.plan).map(f => f.plan), rooms = all.flatMap(p => shapeOf(p, settings.areaBasis).rooms);
+  const total = all.reduce((s, p) => s + areaOf(p, settings), 0);
   const pc = saveFolder !== null, unsaved = projects.filter(p => saved[p.id] !== p.updatedAt);
   const open = (texts: string[], file?: string) => {
     let bad = 0, note = '';

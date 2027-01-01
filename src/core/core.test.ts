@@ -7,7 +7,7 @@ import { computeShape, wallLength } from './shape';
 import { along, placeOpening } from './openings';
 import { addTraced, traceWalls, type Seg } from './trace';
 import { snapOffset, snapPoint } from './snap';
-import { againstWall, CATALOG, furniturePolygon, KINDS, newFurniture, partPolygon, partsOf, resizeFurniture, snapFurniture } from './furniture';
+import { againstWall, CATALOG, furniturePolygon, itemOf, KINDS, newFurniture, partPolygon, partsOf, resizeFurniture, snapFurniture } from './furniture';
 import { editLen, fmtArea, fmtLen, parseLen } from './units';
 
 const draw = (...segs: [number, number, number, number][]) =>
@@ -184,14 +184,15 @@ describe('底圖轉牆', () => {
 
 describe('傢俱', () => {
   it('每一種的零件都在外框內，放大縮小也是', () => {
-    for (const kind of KINDS) for (const k of [0.5, 1, 1.6]) {
+    for (const kind of KINDS) for (const [k, m] of [[0.5, 0.5], [1, 1], [1.6, 1.6], [0.6, 1.5], [1.5, 0.6]]) {
+      if (k !== m && itemOf(kind)!.circle) continue;
       const f = newFurniture(kind, { x: 0, y: 0 });
-      Object.assign(f, { w: f.w * k, d: f.d * k });
-      const parts = partsOf(f);
+      Object.assign(f, { w: f.w * k, d: f.d * m });
+      const parts = partsOf(f), slack = itemOf(kind)!.stair ? 5 : 0.01; // 弧形扶手的頭尾會斜出一點點
       expect(parts.length, kind).toBeGreaterThan(1);
       for (const p of parts) for (const q of partPolygon(f, p)) {
-        expect(Math.abs(q.x), kind).toBeLessThanOrEqual(f.w / 2 + 0.01);
-        expect(Math.abs(q.y), kind).toBeLessThanOrEqual(f.d / 2 + 0.01);
+        expect(Math.abs(q.x), kind).toBeLessThanOrEqual(f.w / 2 + slack);
+        expect(Math.abs(q.y), kind).toBeLessThanOrEqual(f.d / 2 + slack);
       }
     }
   });

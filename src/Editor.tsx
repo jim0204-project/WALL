@@ -7,7 +7,8 @@ import {
 import { inside, wallLength } from './core/shape';
 import { placeOpening, wallUnder } from './core/openings';
 import { addTraced, nearestVertex, segmentsIn, traceWalls } from './core/trace';
-import { furniturePolygon, itemOf, snapFurniture } from './core/furniture';
+import { itemOf, onFurniture, snapFurniture } from './core/furniture';
+import { floorAt, guideOf, levelOf } from './core/floors';
 import { angleOf, duplicate, frameOf, handlesOf, removeItem, resizeItem, rotateItem, snapTurn, type HandleKind } from './core/handles';
 import { dragDim, linesOf, newDimOffset } from './core/dims';
 import { loadUnder } from './files';
@@ -74,7 +75,7 @@ export function Editor({ fixed, turn, fitKey, covered }: { fixed?: string; turn?
     const o: Overlay = {
       sel: st.sel, held: a?.kind === 'handle' && a.moved ? a.fn : undefined, chain: st.tool === 'wall' ? st.chain : null, snap: snap.current,
       draft: made.current ? { kind: 'wall', from: made.current.p1, to: made.current.p2, width: st.settings.wallThickness } : a?.kind === 'draw' && a.draft ? a.draft : st.calib ? { kind: 'dim', from: st.calib.from, to: st.calib.to, width: 0 } : undefined,
-      under: st.under, box: a?.kind === 'box' ? [a.from, a.to] : undefined, ...extra.current,
+      under: st.under, below: floorAt(st.project.plan, levelOf(st.project.plan) - 1), guide: guideOf(st.project.plan), box: a?.kind === 'box' ? [a.from, a.to] : undefined, ...extra.current,
     };
     const plan = live.current ?? st.project.plan;
     g.setTransform(r, 0, 0, r, 0, 0);
@@ -98,7 +99,8 @@ export function Editor({ fixed, turn, fitKey, covered }: { fixed?: string; turn?
   const redraw = () => { if (!frame.current) frame.current = requestAnimationFrame(paint); };
 
   const fit = () => {
-    const el = canvas.current!, b = bounds(getState().project.plan, getState().under);
+    const { project: { plan }, under: d } = getState(), guide = guideOf(plan);
+    const el = canvas.current!, b = bounds(plan, d) ?? (guide ? bounds(guide) : null);
     const W = el.clientWidth, H = el.clientHeight;
     fitted.current = W > 0 && H > 0; // 畫面還沒有大小時先不算，等 ResizeObserver 再來一次
     if (!fitted.current) return;
@@ -168,10 +170,10 @@ export function Editor({ fixed, turn, fitKey, covered }: { fixed?: string; turn?
   };
   const tolOf = (touch: boolean) => (touch ? 16 : 11) / view.current.s;
 
-  /** 底圖顯示時，端點可以吸附到底圖線條的轉角 */
+  /** 端點可以吸附到上下層的牆角，以及底圖線條的轉角 */
   const underOf = (tol: number) => {
-    const { under: d, project: { plan: { underlay: u } } } = getState();
-    return d && u && !u.hidden ? (p: Pt) => nearestVertex(d, u, p, tol) : undefined;
+    const { under: d, project: { plan } } = getState(), u = plan.underlay, guide = guideOf(plan);
+    return (p: Pt) => guide?.nodes.filter(n => dist(n, p) <= tol).sort((a, b) => dist(a, p) - dist(b, p))[0] ?? (d && u && !u.hidden ? nearestVertex(d, u, p, tol) : undefined);
   };
   const snapTo = (plan: Plan, p: Pt, tol: number, from?: Pt, skip?: Set<string>) =>
     snapPoint(plan, p, { tol, settings: getState().settings, from, skip, under: underOf(tol * 0.7) });
@@ -239,7 +241,7 @@ export function Editor({ fixed, turn, fitKey, covered }: { fixed?: string; turn?
     if (n) return { sel: { type: 'node', id: n.id } };
     // 疊在一起時（椅子在桌下）優先選目前選取的，再來是較小的
     const mine = (id: string) => cur?.type === 'furniture' && cur.id === id;
-    const f = plan.furniture.filter(m => inside(w, furniturePolygon(m)) || near(m, touch ? 14 : 8))
+    const f = plan.furniture.filter(m => onFurniture(m, w) || (!itemOf(m.kind)?.hollow && near(m, touch ? 14 : 8)))
       .sort((a, b) => +mine(b.id) - +mine(a.id) || a.w * a.d - b.w * b.d)[0];
     if (f) return { sel: { type: 'furniture', id: f.id } };
     const k = plan.walls.map(m => ({ m, d: project(w, pos.get(m.a)!, pos.get(m.b)!).d - m.thickness / 2 }))

@@ -1,8 +1,9 @@
 import { getLang, setLang, tr } from './core/i18n';
 import { useSyncExternalStore } from 'react';
-import { defaultSettings, emptyPlan, type Plan, type Project, type Pt, type Settings } from './core/types';
+import { defaultSettings, emptyPlan, type Floor, type Plan, type Project, type Pt, type Settings } from './core/types';
 import { planarize, uid } from './core/geometry';
 import { itemOf } from './core/furniture';
+import { goFloor, levelOf, toBase } from './core/floors';
 import type { UnderData } from './core/trace';
 import type { Update } from './update';
 
@@ -44,7 +45,7 @@ export interface State {
   updateOpen: boolean;
 }
 
-export const K = { space: 'wall:space', sync: 'wall:sync', index: 'wall:index', last: 'wall:last', settings: 'wall:settings', saved: 'wall:saved', files: 'wall:files', project: (id: string) => `wall:p:${id}` };
+export const K = { space: 'wall:space', sync: 'wall:sync', index: 'wall:index', last: 'wall:last', settings: 'wall:settings', saved: 'wall:saved', files: 'wall:files', floor: 'wall:floor', project: (id: string) => `wall:p:${id}` };
 
 export function read<T>(key: string): T | null {
   try { const s = localStorage.getItem(key); return s ? JSON.parse(s) as T : null; } catch { return null; }
@@ -59,6 +60,11 @@ export function loadProject(id: string): Project | null {
   return p && { ...p, plan: { ...emptyPlan(), ...p.plan } };
 }
 
+/** 換到上次在看的那一層（只記目前開著的圖） */
+function onFloor(p: Project): Project {
+  const at = read<{ id: string; level: number }>(K.floor);
+  return at?.id === p.id ? { ...p, plan: goFloor(p.plan, at.level) } : p;
+}
 const blank = (name: string): Project => ({ id: uid(), name, updatedAt: Date.now(), plan: emptyPlan() });
 
 function init(): State {
@@ -73,7 +79,7 @@ function init(): State {
   }
   setLang(saved.lang);
   const last = read<string>(K.last) ?? projects[0]?.id;
-  const project = (last && loadProject(last)) || blank(tr('未命名平面圖'));
+  const project = onFloor((last && loadProject(last)) || blank(tr('未命名平面圖')));
   return {
     project, projects, past: [], future: [], settings: { ...defaultSettings, ...saved },
     tool: project.plan.walls.length ? 'select' : 'wall', sel: null, chain: null, detach: false, saveError: false, sync: 'busy', mode: null, calib: null, under: null, notice: '', join: null,
@@ -98,7 +104,8 @@ export const changed = new Set<(id: string, deleted?: boolean) => void>();
 function save(project: Project, silent = false) {
   const projects = [{ id: project.id, name: project.name, updatedAt: project.updatedAt },
     ...state.projects.filter(p => p.id !== project.id)];
-  const ok = write(K.project(project.id), project) && write(K.index, projects) && write(K.last, project.id);
+  const ok = write(K.project(project.id), { ...project, plan: toBase(project.plan) }) && write(K.index, projects) && write(K.last, project.id);
+  write(K.floor, { id: project.id, level: levelOf(project.plan) });
   setState({ project, projects, saveError: !ok });
   if (!silent) changed.forEach(f => f(project.id));
 }
@@ -109,12 +116,20 @@ export function applyRemote(p: Project, background = false) {
   const blankNow = !cur.plan.walls.length && !state.projects.some(q => q.id === cur.id);
   if (!background && (p.id === cur.id || (blankNow && !state.projects.length))) {
     setState({ ...fresh, tool: p.id === cur.id ? state.tool : 'select' });
-    save(p, true);
+    save({ ...p, plan: goFloor(p.plan, p.id === cur.id ? levelOf(cur.plan) : 0) }, true);
     return;
   }
   const projects = [...state.projects.filter(q => q.id !== p.id), { id: p.id, name: p.name, updatedAt: p.updatedAt }].sort((a, b) => b.updatedAt - a.updatedAt);
   const ok = write(K.project(p.id), p) && write(K.index, projects);
   setState({ projects, saveError: !ok });
+}
+
+/** 切換樓層：只是換一層看，不算修改 */
+export function showFloor(level: number) {
+  const { project, under } = state, plan = goFloor(project.plan, level);
+  if (plan === project.plan) return;
+  write(K.floor, { id: project.id, level });
+  setState({ project: { ...project, plan }, sel: null, chain: null, detach: false, mode: null, calib: null, under: plan.underlay?.name === project.plan.underlay?.name ? under : null });
 }
 
 export function commit(plan: Plan) {
@@ -198,28 +213,34 @@ export function importProject(text: string): 'opened' | 'updated' | 'copy' | 'ne
   const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
   const num = (...v: unknown[]) => v.every(n => typeof n === 'number' && Number.isFinite(n));
   const pt = (p: any) => p && num(p.x, p.y);
-  const r = raw.plan;
-  const loose = (o: any) => { const k = { ...o }; if (!num(k.dim)) delete k.dim; if (!num(k.off)) delete k.off; if (!pt(k.tag)) delete k.tag; return k; };
-  const nodes = list(r.nodes).filter(n => typeof n?.id === 'string' && pt(n));
-  const ids = new Set(nodes.map(n => n.id));
-  const plan = planarize({
-    nodes,
-    walls: list(r.walls).filter(w => ids.has(w?.a) && ids.has(w?.b) && num(w.thickness, w.height)).map(loose),
-    columns: list(r.columns).filter(c => pt(c) && num(c.w, c.d, c.rot, c.height)).map(loose),
-    beams: list(r.beams).filter(b => pt(b?.p1) && pt(b?.p2) && num(b.width, b.depth, b.bottom)).map(loose),
-    dims: list(r.dims).filter(d => pt(d?.p1) && pt(d?.p2)).map(loose),
-    underlay: pt(r.underlay) && num(r.underlay.scale, r.underlay.rot, r.underlay.opacity) ? r.underlay : undefined,
-    north: num(r.north) ? r.north : undefined,
-    openings: list(r.openings).filter(o => typeof o?.wall === 'string' && (o.kind === 'door' || o.kind === 'window') && num(o.t, o.width, o.height, o.sill, o.flip)),
-    furniture: list(r.furniture).filter(f => typeof f?.id === 'string' && itemOf(String(f.kind)) && pt(f) && num(f.w, f.d, f.h, f.rot) && Math.min(f.w, f.d, f.h) > 0),
-    labels: list(r.labels).filter(l => pt(l) && typeof l.name === 'string'),
-  });
+  const loose = (o: any) => { const k = { ...o }; for (const n of ['dim', 'off', 'z', 'steps', 'run']) if (!num(k[n])) delete k[n]; if (!pt(k.tag)) delete k.tag; return k; };
+  const clean = (r: any): Plan => {
+    const nodes = list(r.nodes).filter(n => typeof n?.id === 'string' && pt(n));
+    const ids = new Set(nodes.map(n => n.id));
+    return planarize({
+      nodes,
+      walls: list(r.walls).filter(w => ids.has(w?.a) && ids.has(w?.b) && num(w.thickness, w.height)).map(loose),
+      columns: list(r.columns).filter(c => pt(c) && num(c.w, c.d, c.rot, c.height)).map(loose),
+      beams: list(r.beams).filter(b => pt(b?.p1) && pt(b?.p2) && num(b.width, b.depth, b.bottom)).map(loose),
+      dims: list(r.dims).filter(d => pt(d?.p1) && pt(d?.p2)).map(loose),
+      underlay: pt(r.underlay) && num(r.underlay.scale, r.underlay.rot, r.underlay.opacity) ? r.underlay : undefined,
+      openings: list(r.openings).filter(o => typeof o?.wall === 'string' && (o.kind === 'door' || o.kind === 'window') && num(o.t, o.width, o.height, o.sill, o.flip)),
+      furniture: list(r.furniture).filter(f => typeof f?.id === 'string' && itemOf(String(f.kind)) && pt(f) && num(f.w, f.d, f.h, f.rot) && Math.min(f.w, f.d, f.h) > 0).map(loose),
+      labels: list(r.labels).filter(l => pt(l) && typeof l.name === 'string'),
+      floorName: typeof r.floorName === 'string' ? r.floorName : undefined,
+    });
+  };
+  // 樓層必須從 1 樓往上、往下連續，中間斷掉之後的捨棄
+  const extra = new Map<number, any>(list(raw.plan.floors).filter(f => Number.isInteger(f?.level) && f.level && f.plan).map(f => [f.level, f.plan]));
+  const floors = [-1, 1].flatMap(k => { const out = []; for (let l = k; extra.has(l); l += k) out.push({ level: l, plan: clean(extra.get(l)) }); return out; }).sort((a, b) => a.level - b.level);
+  const plan: Plan = { ...clean(raw.plan), north: num(raw.plan.north) ? raw.plan.north : undefined, ...(floors.length ? { floors } : {}) };
   // 同一張圖已經在 App 裡：內容一樣就直接打開；檔案較新就更新；檔案較舊則另開一份，不蓋掉現在的
   const name = String(raw.name || tr('匯入的平面圖')), alias = read<Record<string, string>>(K.files) ?? {}, fileId = typeof raw.id === 'string' ? raw.id : '';
   const mine = fileId ? loadProject(fileId) ?? (alias[fileId] ? loadProject(alias[fileId]) : null) : null;
   if (mine) {
     openProject(mine.id);
-    const text = (q: Plan) => JSON.stringify(Object.entries(q).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)));
+    const flat = (q: Plan): unknown[] => Object.entries(q).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => (k === 'floors' ? [k, (v as Floor[]).map(f => [f.level, flat(f.plan)])] : [k, v]));
+    const text = (q: Plan) => JSON.stringify(flat(q));
     if (text(mine.plan) === text(plan)) return 'opened';
     if (num(raw.updatedAt) && raw.updatedAt > mine.updatedAt) {
       setState({ past: [mine.plan] });
@@ -233,4 +254,4 @@ export function importProject(text: string): 'opened' | 'updated' | 'copy' | 'ne
   if (fileId && !mine) write(K.files, { ...alias, [fileId]: id });
   return mine ? 'copy' : 'new';
 }
-export const exportText = (p: Project) => JSON.stringify({ format: 'wall', version: 1, id: p.id, name: p.name, updatedAt: p.updatedAt, plan: p.plan }, null, 1);
+export const exportText = (p: Project) => JSON.stringify({ format: 'wall', version: 1, id: p.id, name: p.name, updatedAt: p.updatedAt, plan: toBase(p.plan) }, null, 1);

@@ -63,7 +63,8 @@ export async function placeUnder(name: string, data: UnderData, scale: number) {
 export function removeUnder() {
   const { project: { id, plan } } = getState();
   if (!plan.underlay) return;
-  store('readwrite', s => s.delete(keyOf(id, plan.underlay!.name))).catch(() => {});
+  // 別的樓層也用同一個檔案時，線條要留著
+  if (!plan.floors?.some(f => f.plan.underlay?.name === plan.underlay!.name)) store('readwrite', s => s.delete(keyOf(id, plan.underlay!.name))).catch(() => {});
   commit({ ...plan, underlay: undefined });
   setState({ under: null, sel: null, mode: null });
 }

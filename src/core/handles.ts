@@ -9,7 +9,7 @@ export interface Ref { type: string; id: string }
 export type HandleKind = 'delete' | 'copy' | 'rotate' | 'flip' | 'resize';
 export interface Handle { kind: HandleKind; at: Pt }
 /** 物件的外框：中心、寬度方向與半寬、半深 */
-interface Frame { c: Pt; u: Pt; hw: number; hd: number; can: HandleKind[] }
+interface Frame { c: Pt; u: Pt; hw: number; hd: number; can: HandleKind[]; /** 只有直徑，從中心縮放 */ round?: boolean }
 
 const KEY = { column: 'columns', beam: 'beams', furniture: 'furniture', dim: 'dims', opening: 'openings' } as const;
 type Kind = keyof typeof KEY;
@@ -29,8 +29,8 @@ export function frameOf(plan: Plan, ref: Ref): Frame | null {
   if (ref.type === 'column' || ref.type === 'furniture') {
     const c = plan.columns.find(k => ref.type === 'column' && k.id === ref.id), f = plan.furniture.find(k => ref.type === 'furniture' && k.id === ref.id), o = c ?? f;
     if (!o) return null;
-    const round = c ? c.shape === 'round' : !!itemOf(f!.kind)?.circle;
-    return { c: o, u: { x: Math.cos(o.rot * DEG), y: Math.sin(o.rot * DEG) }, hw: o.w / 2, hd: o.d / 2, can: round ? ['delete', 'copy', 'resize'] : ['delete', 'copy', 'rotate', 'resize'] };
+    const it = f && itemOf(f.kind), round = c ? c.shape === 'round' : !!it?.circle;
+    return { c: o, u: { x: Math.cos(o.rot * DEG), y: Math.sin(o.rot * DEG) }, hw: o.w / 2, hd: o.d / 2, round, can: round && !it?.spin ? ['delete', 'copy', 'resize'] : ['delete', 'copy', 'rotate', 'resize'] };
   }
   if (ref.type === 'beam') {
     const b = plan.beams.find(k => k.id === ref.id);
@@ -127,7 +127,7 @@ export function resizeItem(plan: Plan, walls: WallShape[], ref: Ref, d: Pt, tol:
   if (ref.type !== 'column' && ref.type !== 'furniture') return plan;
   const min = ref.type === 'column' ? 50 : 100;
   let w: number, h: number, c: Pt = f.c;
-  if (!f.can.includes('rotate')) w = h = size(f.hw * 2, (Math.abs(dx) > Math.abs(dy) ? dx : dy) * 2, min); // 圓形從圓心縮放
+  if (f.round) w = h = size(f.hw * 2, (Math.abs(dx) > Math.abs(dy) ? dx : dy) * 2, min); // 圓形從圓心縮放
   else {
     const corner = move(f.c, move(mul(f.u, f.hw + dx), mul(v, f.hd + dy)));
     const s = sub(snapFurniture(plan, walls, { id: ref.id, kind: '', ...corner, w: 0, d: 0, h: 0, rot: Math.atan2(f.u.y, f.u.x) / DEG }, tol * 0.7), corner);

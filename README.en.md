@@ -30,7 +30,9 @@ Draw architectural floor plans on your phone, see them in 3D with one tap, and c
 ## What it does
 
 - **Walls**: drag to draw or type the length and angle, and set thickness and height. Walls join and split by themselves, and corners can be set to any angle.
-- **Doors, windows, columns, beams and furniture**: place, resize, rotate and copy with corner handles.
+- **Doors, windows, columns and beams**: place, resize, rotate and copy with corner handles.
+- **Furniture**: about 170 pieces for living room, kitchen, bedroom, kids, study, bathroom, appliances, leisure and outdoors, all in plan and 3D, and you can change their size.
+- **Floors and stairs**: add floors above or a basement, and reuse the walls you already drew. Stairs come in straight, L-shaped, U-shaped, curved, spiral and other styles, and the app works out the height and depth of each step.
 - **Dimensions and areas**: engineering-style dimension lines you can pull away from the object. Lengths in cm, m, mm or Taiwanese feet; areas in m² or ping.
 - **3D preview**: one tap, with a compass and natural light by place, season and time of day.
 - **Import**: DXF, DWG, SKP, GLB, OBJ, STL and DAE. Original files stay on your device.

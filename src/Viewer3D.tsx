@@ -11,12 +11,13 @@ import { Seg } from './Panels';
 import { updateSettings, useStore } from './store';
 
 type Light = { alt: number; dir: { x: number; z: number }; roof: boolean } | null;
-type Api = { view: (v: 'iso' | 'top' | 'in' | 'north') => void; light: (l: Light) => void; north: (deg: number) => void; cut: (t: number) => void; glass: (on: boolean) => void; save: () => Promise<void>; slice: (t: number) => UnderData | null; tip: () => void };
+type Api = { view: (v: 'iso' | 'top' | 'in' | 'north') => void; light: (l: Light) => void; north: (deg: number) => void; cut: (t: number) => void; glass: (on: boolean) => void; save: () => Promise<void>; slice: (t: number) => UnderData | null; tip: () => void; floor: (level: number | null) => void };
 
 const PLAN_DIR = ['上方', '右上方', '右方', '右下方', '下方', '左下方', '左方', '左上方'];
 
 export default function Viewer3D({ build, name, north: saved, onNorth, onClose, onSlice }: { build: () => Built; name: string; north?: number; onNorth?: (deg: number) => void; onClose: () => void; onSlice?: (d: UnderData) => void }) {
   const host = useRef<HTMLDivElement>(null), sheet = useRef<HTMLDivElement>(null), needle = useRef<SVGGElement>(null), api = useRef<Api | null>(null);
+  const [show, setShow] = useState<number | null>(null), [floors, setFloors] = useState<{ level: number; name: string }[]>([]);
   const [cut, setCut] = useState(100), [glass, setGlass] = useState(false), [error, setError] = useState('');
   const sun = useStore(s => s.settings.sun), [panel, setPanel] = useState<'north' | 'light' | null>(null);
   const [north, setNorth] = useState(saved ?? 0);
@@ -30,7 +31,9 @@ export default function Viewer3D({ build, name, north: saved, onNorth, onClose, 
     let renderer: THREE.WebGLRenderer;
     try { renderer = new THREE.WebGLRenderer({ antialias: true }); } catch { setError(tr('這台裝置的瀏覽器無法顯示 3D。')); return; }
     const built = build(), { group, cx, cz, size } = built;
-    let top = built.top;
+    let top = built.top, base = 0, only = null as number | null, roofOn = false;
+    setFloors((built.floors ?? []).map(({ level, name }) => ({ level, name })));
+    setShow(null); setCut(100);
     const scene = new THREE.Scene();
     const sky = new THREE.Color('#dfe8f5'), hemi = new THREE.HemisphereLight('#ffffff', '#8a93a5', 1.7);
     scene.background = sky;
@@ -38,6 +41,7 @@ export default function Viewer3D({ build, name, north: saved, onNorth, onClose, 
     const fill = new THREE.DirectionalLight('#ffffff', 0);
     scene.add(group, hemi, fill, fill.target);
     if (built.roof) { built.roof.visible = false; scene.add(built.roof); }
+    const spot = () => built.floors?.find(f => f.level === only)?.inside ?? built.inside;
     const sun = new THREE.DirectionalLight('#fff4e0', 2.2);
     sun.target.position.set(cx, 0, cz);
     sun.castShadow = true;
@@ -77,15 +81,15 @@ export default function Viewer3D({ build, name, north: saved, onNorth, onClose, 
       cam.fov = v === 'in' ? 70 : 45;
       cam.updateProjectionMatrix();
       const k = size * 1.75 / Math.min(1, cam.aspect * 1.25);
-      if (v === 'north') { const h = heading(northDeg); cam.position.set(cx - h.x * 0.001, k, cz - h.z * 0.001); ctl.target.set(cx, 0, cz); }
-      else if (v === 'top') { cam.position.set(cx, k, cz + 0.001); ctl.target.set(cx, 0, cz); }
-      else if (v === 'iso') { cam.position.set(cx + k * 0.42, k * 0.62, cz + k * 0.62); ctl.target.set(cx, 0.5, cz); }
+      if (v === 'north') { const h = heading(northDeg); cam.position.set(cx - h.x * 0.001, base + k, cz - h.z * 0.001); ctl.target.set(cx, base, cz); }
+      else if (v === 'top') { cam.position.set(cx, base + k, cz + 0.001); ctl.target.set(cx, base, cz); }
+      else if (v === 'iso') { const mid = base + Math.max(0.5, (top - base) * 0.35 - 0.5); cam.position.set(cx + k * 0.42, mid + k * 0.58, cz + k * 0.62); ctl.target.set(cx, mid, cz); }
       else {
-        const { x, y: z } = built.inside;
+        const { at: { x, y: z }, y: up, look } = spot();
         // 轉動中心放在眼前 0.3 公尺，拖曳時像原地轉頭
-        const l = built.look ?? { x: x + 1, y: z - 1 }, d = Math.hypot(l.x - x, l.y - z) || 1;
-        cam.position.set(x, 1.6, z);
-        ctl.target.set(x + (l.x - x) / d * 0.3, 1.57, z + (l.y - z) / d * 0.3);
+        const l = look ?? { x: x + 1, y: z - 1 }, d = Math.hypot(l.x - x, l.y - z) || 1;
+        cam.position.set(x, up + 1.6, z);
+        ctl.target.set(x + (l.x - x) / d * 0.3, up + 1.57, z + (l.y - z) / d * 0.3);
       }
       ctl.update();
       ask();
@@ -108,7 +112,8 @@ export default function Viewer3D({ build, name, north: saved, onNorth, onClose, 
       view,
       north: deg => { northDeg = deg; ask(); },
       light: l => {
-        if (built.roof) built.roof.visible = !!l?.roof;
+        roofOn = !!l?.roof;
+        if (built.roof) built.roof.visible = roofOn;
         if (!l) {
           sun.position.set(cx - size * 0.7, size * 1.4, cz + size * 0.5);
           sun.color.set('#fff4e0'); sun.intensity = 2.2;
@@ -128,7 +133,17 @@ export default function Viewer3D({ build, name, north: saved, onNorth, onClose, 
         renderer.shadowMap.needsUpdate = true;
         ask();
       },
-      cut: t => { plane.constant = 0.02 + (top - 0.01) * t; ask(); },
+      cut: t => { plane.constant = base + 0.02 + (top - base - 0.01) * t; ask(); },
+      floor: level => {
+        only = level;
+        const f = built.floors?.find(k => k.level === level);
+        for (const k of built.floors ?? []) k.group.visible = k.roof.visible = !f || k === f;
+        base = f?.y0 ?? 0; top = f?.y1 ?? built.top; plane.constant = top + 0.01;
+        ground.position.y = base - 0.105;
+        setShow(f ? f.level : null); setCut(100);
+        renderer.shadowMap.needsUpdate = true;
+        view('iso');
+      },
       glass: on => { for (const m of built.walls) { m.transparent = on; m.opacity = on ? 0.35 : 1; m.depthWrite = !on; m.needsUpdate = true; } ask(); },
       slice: t => slice(built, t >= 1 ? Math.min(1.2, top / 2) : 0.02 + (top - 0.01) * t),
       tip: () => { group.rotateOnWorldAxis(new THREE.Vector3(1, 0, 0), Math.PI / 2); group.position.y = 0; group.updateMatrixWorld(true);
@@ -196,6 +211,10 @@ export default function Viewer3D({ build, name, north: saved, onNorth, onClose, 
           <label className="slider"><span>{tr('時間 {a}', { a: clock(sun.minutes) })}</span>
             <input type="range" min={300} max={1140} step={10} value={sun.minutes} onChange={e => setSun({ minutes: +e.target.value })} /></label>
         </>}
+        {!panel && floors.length > 1 && <div className="seg floors" role="group" aria-label={tr('顯示樓層')}>
+          <button aria-pressed={show === null} onClick={() => api.current?.floor(null)}>{tr('全部')}</button>
+          {floors.map(f => <button key={f.level} aria-pressed={show === f.level} onClick={() => api.current?.floor(f.level)}>{f.name}</button>)}
+        </div>}
         {!panel && <div className="chips">
           <button className="chip" aria-pressed={sun.on} onClick={() => setSun({ on: !sun.on })}>{tr('自然光')}</button>
           {sun.on && <button className="chip" onClick={() => setPanel('light')}>{tr('日期與地點')}</button>}

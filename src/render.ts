@@ -1,11 +1,11 @@
 import { tr } from './core/i18n';
-import type { AreaBasis, Beam, Column, Plan, Pt, Settings } from './core/types';
+import type { AreaBasis, Beam, Column, Furniture, Plan, Pt, Settings } from './core/types';
 import { dist, lerp, sub, unit } from './core/geometry';
 import { computeShape, inside, polygonOf, type Shape } from './core/shape';
 import { fmtArea, fmtLen } from './core/units';
 import { along, placeOpening } from './core/openings';
 import { underToWorld, type UnderData } from './core/trace';
-import { furniturePolygon, itemOf, partPolygon, partsOf } from './core/furniture';
+import { furniturePolygon, itemOf, partPolygon, partsOf, stairsOf } from './core/furniture';
 import { angleOf, frameOf, handlesOf, type HandleKind } from './core/handles';
 import { dimLine, linesOf, shift, type DimLine } from './core/dims';
 import type { Snap } from './core/snap';
@@ -24,6 +24,16 @@ export function shapeOf(plan: Plan, basis: AreaBasis): Shape {
   if (!e) cache.set(plan, (e = {}));
   return (e[basis] ??= computeShape(plan, basis));
 }
+
+/** 平面圖上看得到的零件輪廓；物件沒改就沿用 */
+const drawn = new WeakMap<Furniture, Pt[][]>();
+export function outlineOf(f: Furniture): Pt[][] {
+  let ps = drawn.get(f);
+  if (!ps) drawn.set(f, (ps = partsOf(f).filter(p => !p.hide).map(p => partPolygon(f, p))));
+  return ps;
+}
+/** 掛在這個高度以上的畫成虛線，表示在頭頂上 */
+const OVERHEAD = 1400;
 
 export function columnPolygon(c: Column): Pt[] {
   const r = c.rot * Math.PI / 180, cos = Math.cos(r), sin = Math.sin(r);
@@ -70,7 +80,7 @@ const ICONS: Record<HandleKind, Path2D> = {
 export interface Draft { kind: 'wall' | 'beam' | 'dim'; from: Pt; to?: Pt; width: number }
 /** 畫面上文字的位置（像素），用來點選與拖開 */
 export interface Label { type: 'wall' | 'dim' | 'column' | 'beam' | 'room'; id: string; at: Pt; hw: number; ang: number; line?: [Pt, Pt] }
-export interface Overlay { sel: Selection; draft?: Draft; snap?: Snap; chain?: Pt | null; fixed?: string; turn?: string; labels?: boolean; hits?: Label[]; held?: HandleKind; under?: UnderData | null; box?: [Pt, Pt] }
+export interface Overlay { sel: Selection; draft?: Draft; snap?: Snap; chain?: Pt | null; fixed?: string; turn?: string; labels?: boolean; hits?: Label[]; held?: HandleKind; under?: UnderData | null; box?: [Pt, Pt]; /** 下一層樓：它的樓梯通到這裡 */ below?: Plan; /** 牆的輪廓淡淡地墊在底下參考 */ guide?: Plan }
 
 export function drawScene(g: CanvasRenderingContext2D, v: View, W: number, H: number, plan: Plan, set: Settings, o: Overlay) {
   const shape = shapeOf(plan, set.areaBasis);
@@ -133,19 +143,48 @@ export function drawScene(g: CanvasRenderingContext2D, v: View, W: number, H: nu
     g.restore();
   }
 
+  const down = (o.below?.furniture ?? []).map(stairsOf).filter(k => k !== null);
+  if (o.guide) {
+    g.strokeStyle = 'rgba(255,255,255,.3)';
+    g.lineWidth = 1;
+    g.setLineDash([5, 4]);
+    for (const w of shapeOf(o.guide, set.areaBasis).walls) { path(polygonOf(w)); g.stroke(); }
+    g.setLineDash([]);
+  }
+
   for (const r of shape.rooms) {
     path(r.points);
     g.fillStyle = o.sel?.type === 'room' && o.sel.id === r.key ? 'rgba(255,200,61,.22)' : 'rgba(255,255,255,.07)';
     g.fill();
   }
 
-  // 大件先畫，椅子塞在桌下時才看得到
-  for (const f of [...plan.furniture].sort((a, b) => b.w * b.d - a.w * a.d)) {
-    const on = o.sel?.type === 'furniture' && o.sel.id === f.id, fine = Math.max(f.w, f.d) * v.s > 26;
+  /** 樓梯的走向：從 path 起點畫到終點，箭頭指著走的方向 */
+  const walk = (ps: Pt[], color: string) => {
+    const q = ps.map(S), b = q.at(-1)!, a = [...q].reverse().find(k => dist(k, b) > 6);
+    if (!a) return;
+    const u = unit(sub(b, a)), tip = Math.min(9, Math.max(4, v.s * 130));
+    g.strokeStyle = color; g.lineWidth = 1.5; g.lineJoin = 'round';
+    g.beginPath(); q.forEach((k, i) => (i ? g.lineTo(k.x, k.y) : g.moveTo(k.x, k.y)));
+    g.moveTo(b.x - u.x * tip - u.y * tip * 0.6, b.y - u.y * tip + u.x * tip * 0.6); g.lineTo(b.x, b.y); g.lineTo(b.x - u.x * tip + u.y * tip * 0.6, b.y - u.y * tip - u.x * tip * 0.6);
+    g.stroke();
+  };
+  for (const k of down) {
+    g.strokeStyle = 'rgba(184,230,210,.55)'; g.lineWidth = 1; g.fillStyle = '#0a3a92';
+    for (const ps of k.treads) { path(ps); g.fill(); g.stroke(); }
+    walk([...k.path].reverse(), 'rgba(184,230,210,.8)');
+  }
+
+  // 大件先畫，椅子塞在桌下時才看得到；掛在上方的最後畫
+  const high = (f: Furniture) => (f.z ?? itemOf(f.kind)?.z ?? 0) >= OVERHEAD;
+  for (const f of [...plan.furniture].sort((a, b) => +high(a) - +high(b) || b.w * b.d - a.w * a.d)) {
+    const on = o.sel?.type === 'furniture' && o.sel.id === f.id, fine = Math.max(f.w, f.d) * v.s > 26, over = high(f), st = stairsOf(f);
     g.strokeStyle = on ? COLOR.accent : COLOR.furniture;
     g.lineWidth = on ? 2 : 1.1;
     g.fillStyle = on ? '#3f5f8c' : '#174fae';
-    for (const ps of fine ? partsOf(f).map(p => partPolygon(f, p)) : [furniturePolygon(f)]) { path(ps); g.fill(); g.stroke(); }
+    if (over) g.setLineDash([5, 3]);
+    for (const ps of fine ? outlineOf(f) : st?.treads ?? [furniturePolygon(f)]) { path(ps); if (!over) g.fill(); g.stroke(); }
+    if (over) g.setLineDash([]);
+    if (st) walk(st.path, on ? COLOR.accent : COLOR.furniture);
   }
 
   // 牆：先描邊再填色，讓相鄰牆段之間沒有接縫
@@ -268,6 +307,14 @@ export function drawScene(g: CanvasRenderingContext2D, v: View, W: number, H: nu
       const q = S(c);
       if (v.s > 0.03 && !chosen('column', c.id)) tag('column', c.id, size, { x: q.x, y: q.y + (Math.max(c.w, c.d) / 2) * v.s + 11 }, c.tag, q, COLOR.column);
     }
+    // 樓梯標出方向：從這層往上寫在起點，從這層往下寫在樓下那座的終點
+    const way = (p: Pt, next: Pt, run: number, s: string) => {
+      if (run * v.s < 20) return;
+      const a = S(p), b = S(next), u = unit(sub(b, a));
+      text(s, a.x + u.x * 11, a.y + u.y * 11, 12, COLOR.furniture, 700);
+    };
+    for (const k of down) way(k.path.at(-1)!, k.path.at(-2)!, k.run, tr('下|stair'));
+    for (const f of plan.furniture) { const k = stairsOf(f); if (k) way(k.path[0], k.path[1], k.run, tr('上|stair')); }
     for (const f of plan.furniture) {
       const it = itemOf(f.kind), q = S(f);
       if (!it?.tag || f.d * v.s <= 14) continue;
@@ -340,7 +387,7 @@ export function drawScene(g: CanvasRenderingContext2D, v: View, W: number, H: nu
       const w = { x: -f.u.y, y: f.u.x }, far = 44 / v.s, at = (i: number, j: number) => shift(shift(f.c, f.u, i * f.hw), w, j * f.hd);
       const one = (a: Pt, b: Pt, n: Pt, len: number) => ruler({ type: 'dim', id: '', a, b, v: n, off: far, base: 0, len, auto: false }, COLOR.accent);
       one(at(-1, -1), at(1, -1), { x: -w.x, y: -w.y }, f.hw * 2);
-      if (f.can.includes('rotate')) one(at(1, -1), at(1, 1), f.u, f.hd * 2);
+      if (!f.round) one(at(1, -1), at(1, 1), f.u, f.hd * 2);
     }
   }
   if (sel && o.labels !== false) {

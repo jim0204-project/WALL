@@ -1,10 +1,14 @@
 {
-  "version": "1.2.1",
-  "date": "2026-12-31",
+  "version": "1.3.0",
+  "date": "2027-01-01",
   "notes": [
-    "畫牆時輸入的長度改為淨尺寸，接上轉角後標註仍是輸入的數字"
+    "可以增加樓層：按左下角的 1F，往上加一層或加地下室，也能沿用這層的牆與門窗",
+    "新增樓梯：直梯、L 型、折返、三折、弧形、旋轉梯等，會算出每階高度與深度，3D 會把各樓層疊起來並留出樓梯開口",
+    "傢俱增加到 170 種，新增兒童、書房、家電、休閒、戶外等分類"
   ],
   "en": [
-    "The length you type for a wall is now its clear length, and stays that way after you add corners"
+    "Add floors: tap 1F at the lower left to add a floor above or a basement, and reuse this floor's walls and openings",
+    "New stairs: straight, L-shaped, U-shaped, three flights, curved, spiral and more, with the height and depth of each step worked out. 3D stacks the floors and leaves openings for the stairs",
+    "Furniture library grown to 170 pieces, with new groups for kids, study, appliances, leisure and outdoors"
   ]
 }
